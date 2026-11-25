@@ -1,6 +1,6 @@
 {
   "name": "viewerteam",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Remote desktop for your own PCs over Tailscale",
   "main": "src/main.js",
   "scripts": {
