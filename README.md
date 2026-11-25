@@ -1,4 +1,4 @@
-# LocalDesk
+# viewerteam
 
 Remote desktop between your own Windows PCs, from anywhere, over Tailscale.
 Install it on both PCs and either one can control the other.
@@ -14,11 +14,11 @@ Install it on both PCs and either one can control the other.
 ## Setup (once per PC)
 
 1. Install [Tailscale](https://tailscale.com/download/windows) and sign in. Use the **same account** on both PCs.
-2. Install LocalDesk (`LocalDesk Setup x.y.z.exe`), or unzip the portable build and run `LocalDesk.exe`.
+2. Install viewerteam (`viewerteam Setup x.y.z.exe`), or unzip the portable build and run `viewerteam.exe`.
 3. Work through the **Setup** checklist in the app:
    - **Start with Windows:** on by default
    - **Stay awake when plugged in:** one admin prompt. Stops sleep and hibernate on AC power and keeps laptops running with the lid closed. Battery behaviour is unchanged.
-   - **Firewall rule:** one admin prompt. Allows LocalDesk in from Tailscale IPs only. If Windows shows its own firewall popup on first launch, you can cancel it.
+   - **Firewall rule:** one admin prompt. Allows viewerteam in from Tailscale IPs only. If Windows shows its own firewall popup on first launch, you can cancel it.
 
 Your other PC shows up under **Your devices**. Click **Connect**.
 
@@ -30,7 +30,7 @@ From a phone or any other browser on your tailnet, open `http://<pc-name>:8765` 
 - **Quality:** *Smoothest* for up to 240 Hz, *Sharp text* for coding (60 fps, full resolution), *Balanced* for general use (up to 120 fps), *Low bandwidth* for mobile data.
 - Windows keeps some shortcuts for itself, such as Alt+Tab, Win+key and Ctrl+Alt+Del. Use the toolbar buttons or go fullscreen.
 
-## Known limits (v0.2)
+## Known limits (v0.3)
 
 - It can't see or control the lock screen, sign-in screen or UAC prompts yet. That needs a Windows service running as SYSTEM, which is planned next. Until then, keep the remote PC signed in.
 - A sleeping PC drops off Tailscale. The *Stay awake* step covers this while it's plugged in.
@@ -43,7 +43,7 @@ npm start          # run the app
 npm test           # address-pinning unit tests
 npx electron test/integration.js   # security + recovery checks, isolated
 npx electron test/lifecycle.js     # idle windows are freed and come back
-npm run dist       # build dist/LocalDesk Setup x.y.z.exe (run on Windows)
+npm run dist       # build dist/viewerteam Setup x.y.z.exe (run on Windows)
 ```
 
 Pushing a tag like `v0.1.0` to GitHub runs `.github/workflows/build.yml`, which builds the installer on a Windows runner and attaches it to a release.

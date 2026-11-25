@@ -2,7 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const video = $('v'), bar = $('bar'), dot = $('dot');
-  const app = window.localdesk || null; // present when opened inside the LocalDesk app
+  const app = window.localdesk || null; // present when opened inside the viewerteam app
 
   const hashPw = new URLSearchParams(location.hash.slice(1)).get('pw');
   if (hashPw !== null) history.replaceState(null, '', location.pathname); // keep it out of history
@@ -127,7 +127,7 @@
   async function handle(m) {
     if (m.t === 'welcome') {
       $('hostName').textContent = m.name;
-      document.title = `${m.name} · LocalDesk`;
+      document.title = `${m.name} · viewerteam`;
       if (password && !native) { sessionStorage.setItem('ld-pw', password); app?.savePassword?.(location.hostname, password); }
       retry = 0; badSince = 0;
       hostV = m.v || 1; token = m.token || ''; clipOk = m.clip !== false;

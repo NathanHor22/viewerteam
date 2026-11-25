@@ -20,7 +20,7 @@ jobs:
       - run: npx electron-builder --win nsis zip --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: LocalDesk-windows
+          name: viewerteam-windows
           path: |
             dist/*.exe
             dist/*.zip

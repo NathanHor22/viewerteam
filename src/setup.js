@@ -5,7 +5,7 @@ const { execFile } = require('child_process');
 const tailscale = require('./tailscale');
 
 const isWin = process.platform === 'win32';
-const RULE = 'LocalDesk (Tailscale only)';
+const RULE = 'viewerteam (Tailscale only)';
 
 function run(cmd, args, timeout = 8000) {
   return new Promise((resolve) => {
@@ -69,7 +69,7 @@ async function apply(step, opts = {}) {
     case 'firewall': {
       const exe = process.execPath.replace(/'/g, "''");
       return runElevated([
-        `Remove-NetFirewallRule -DisplayName '${RULE}' -ErrorAction SilentlyContinue`,
+        `Remove-NetFirewallRule -DisplayName '${RULE}','LocalDesk (Tailscale only)' -ErrorAction SilentlyContinue`,
         // Inbound is blocked by default; this only opens the app to Tailscale IPs.
         `New-NetFirewallRule -DisplayName '${RULE}' -Direction Inbound -Action Allow -Program '${exe}' -RemoteAddress 100.64.0.0/10 -Profile Any | Out-Null`,
       ].join('; '));

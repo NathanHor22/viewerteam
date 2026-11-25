@@ -71,11 +71,11 @@ function renderDevices() {
   }
   $('tsLine').textContent = ts.self ? hide(`${ts.self.login || ''} · this PC is ${ts.self.ip}`) : '';
   if (!S.peers.length) {
-    $('devices').innerHTML = `<div class="card empty"><b>No other devices yet.</b><br>Install Tailscale and LocalDesk on your other PC with the same Tailscale account.</div>`;
+    $('devices').innerHTML = `<div class="card empty"><b>No other devices yet.</b><br>Install Tailscale and viewerteam on your other PC with the same Tailscale account.</div>`;
     return;
   }
   $('devices').innerHTML = S.peers.map((p) => {
-    const status = !p.online ? 'Offline' : p.localdesk ? 'LocalDesk ready' : 'Online, LocalDesk not running';
+    const status = !p.online ? 'Offline' : p.localdesk ? 'viewerteam ready' : 'Online, viewerteam not running';
     return `<div class="card device ${p.online ? '' : 'off'}">
       <div class="top"><div class="icon">${esc(OS_ICON[p.os] || '▢')}</div>
         <div><div class="name">${esc(hide(p.name))}</div><div class="meta mono">${esc(hide(p.ip))}</div></div></div>
@@ -92,7 +92,7 @@ const SETUP = [
     action: () => ['Turn on', () => window.ld.setup('autostart', { enabled: true })] },
   { key: 'awake', title: 'Stay awake when plugged in', desc: 'No sleep or hibernate on AC power; laptops keep running with the lid closed. Battery behaviour is unchanged.',
     action: () => ['Apply', () => window.ld.setup('awake')], admin: true },
-  { key: 'firewall', title: 'Firewall rule', desc: 'Allows LocalDesk through Windows Firewall from Tailscale devices only.',
+  { key: 'firewall', title: 'Firewall rule', desc: 'Allows viewerteam through Windows Firewall from Tailscale devices only.',
     action: () => ['Add rule', () => window.ld.setup('firewall')], admin: true },
 ];
 
@@ -127,7 +127,7 @@ function renderSettings() {
   const opts = S.displays.map((d) => `<option value="${esc(d.id)}">${esc(d.label)} · ${esc(d.size)}</option>`).join('');
   if (disp.dataset.opts !== opts) { disp.innerHTML = opts; disp.dataset.opts = opts; }
   disp.value = s.displayId && S.displays.some((d) => d.id === s.displayId) ? s.displayId : S.displays.find((d) => d.label.includes('primary'))?.id;
-  $('foot').textContent = `LocalDesk ${S.version}`;
+  $('foot').textContent = `viewerteam ${S.version}`;
 }
 
 function render(state) {

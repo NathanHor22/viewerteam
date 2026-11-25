@@ -1,5 +1,5 @@
 {
-  "name": "localdesk",
+  "name": "viewerteam",
   "version": "0.3.0",
   "description": "Remote desktop for your own PCs over Tailscale",
   "main": "src/main.js",
@@ -19,10 +19,10 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0"
   },
-  "productName": "LocalDesk",
+  "productName": "viewerteam",
   "build": {
     "appId": "com.fovea.localdesk",
-    "productName": "LocalDesk",
+    "productName": "viewerteam",
     "directories": {
       "output": "dist"
     },
@@ -48,14 +48,14 @@
         }
       ],
       "icon": "build/icon.ico",
-      "executableName": "LocalDesk"
+      "executableName": "viewerteam"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "runAfterFinish": true,
       "createDesktopShortcut": true,
-      "shortcutName": "LocalDesk",
+      "shortcutName": "viewerteam",
       "deleteAppDataOnUninstall": false
     },
     "extraMetadata": {

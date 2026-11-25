@@ -1,4 +1,4 @@
-// LocalDesk main process: tray, dashboard, hosting and viewer windows.
+// viewerteam main process: tray, dashboard, hosting and viewer windows.
 const {
   app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, desktopCapturer,
   session, screen, clipboard, Notification, shell, powerMonitor, powerSaveBlocker,
@@ -43,6 +43,8 @@ app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForcePlayoutDelay/min_
 const IDLE_MS = (DEV && Number(process.env.LOCALDESK_IDLE_MS)) || 30000;
 const KEEP_WARM = DEV && !!process.env.LOCALDESK_KEEP_WARM;
 
+// Formerly LocalDesk: keep its data folder so settings and passwords survive the rename.
+if (!DEV) app.setPath('userData', path.join(app.getPath('appData'), 'LocalDesk'));
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 const ASSETS = path.join(__dirname, '..', 'build');
@@ -55,7 +57,7 @@ const state = {
   hostStatus: 'starting',   // starting | off | waiting | listening | error
   hostError: null,
   stats: [],
-  peers: [],                 // tailscale peers + whether LocalDesk answers
+  peers: [],                 // tailscale peers + whether viewerteam answers
   tailscale: null,
   setup: null,
 };
@@ -66,7 +68,7 @@ let mainIdle = null;
 function createMainWindow(show) {
   mainWin = new BrowserWindow({
     width: 980, height: 700, minWidth: 760, minHeight: 520,
-    show, backgroundColor: '#0a0a0b', title: 'LocalDesk',
+    show, backgroundColor: '#0a0a0b', title: 'viewerteam',
     icon: path.join(ASSETS, 'icon.png'),
     titleBarStyle: process.platform === 'win32' ? 'hidden' : 'default',
     titleBarOverlay: process.platform === 'win32' ? { color: '#0a0a0b', symbolColor: '#8b8b92', height: 36 } : undefined,
@@ -153,7 +155,7 @@ function openViewer(ip, name) {
   if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
   if (!net.isIP(ip)) return;
   const win = new BrowserWindow({
-    width: 1400, height: 860, backgroundColor: '#000', title: `${name || ip} · LocalDesk`,
+    width: 1400, height: 860, backgroundColor: '#000', title: `${name || ip} · viewerteam`,
     icon: path.join(ASSETS, 'icon.png'), autoHideMenuBar: true, show: false,
     webPreferences: {
       preload: path.join(__dirname, 'viewer-preload.js'), contextIsolation: true, sandbox: true,
@@ -189,10 +191,10 @@ function updateTray() {
   const viewers = host ? host.list() : [];
   tray.setImage(trayIcon(viewers.length > 0));
   tray.setToolTip(viewers.length
-    ? `LocalDesk: controlled by ${viewers.map((v) => v.name).join(', ')}`
-    : `LocalDesk: ${state.hostStatus === 'listening' ? 'ready' : state.hostStatus}`);
+    ? `viewerteam: controlled by ${viewers.map((v) => v.name).join(', ')}`
+    : `viewerteam: ${state.hostStatus === 'listening' ? 'ready' : state.hostStatus}`);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open LocalDesk', click: showMain },
+    { label: 'Open viewerteam', click: showMain },
     { type: 'separator' },
     ...state.peers.filter((p) => p.localdesk).map((p) => ({ label: `Connect to ${p.name}`, click: () => openViewer(p.ip, p.name) })),
     { type: 'separator' },
@@ -390,7 +392,7 @@ app.whenReady().then(async () => {
   host.on('change', () => { keepAwake(); wantCapture(); pushState(); });
   host.on('join', (v) => {
     toCapture('join', { id: v.id, quality: v.quality, v2: v.v2, hz: v.hz });
-    if (Notification.isSupported()) new Notification({ title: 'LocalDesk', body: `${v.name} is now controlling this PC`, silent: true }).show();
+    if (Notification.isSupported()) new Notification({ title: 'viewerteam', body: `${v.name} is now controlling this PC`, silent: true }).show();
   });
   host.on('leave', (v) => { toCapture('leave', v); state.stats = state.stats.filter((s) => s.id !== v.id); });
   host.on('signal', (d) => { toCapture('signal', d); });
