@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>LocalDesk</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob: mediastream:; base-uri 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="viewer.css">
 </head><body>
@@ -26,6 +27,7 @@
   </div>
   <div class="right">
     <select id="quality" title="Stream quality">
+      <option value="smooth">Smoothest (up to 240 Hz)</option>
       <option value="sharp">Sharp text</option>
       <option value="balanced">Balanced</option>
       <option value="low">Low bandwidth</option>

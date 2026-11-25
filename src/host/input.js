@@ -1,12 +1,15 @@
 // Injects mouse and keyboard input on Windows with SendInput (through koffi, so
 // there's no native module to compile). Keys go in as hardware scan codes, which
 // makes Shift/Ctrl combos and non-US layouts behave like a real keyboard.
-const { screen } = require('electron');
+const { app, screen } = require('electron');
 
 const isWin = process.platform === 'win32';
 let win = null;
 
-if (isWin) {
+// Test runs outside the packaged app can switch real input off.
+const dry = !app.isPackaged && !!process.env.LOCALDESK_DRY_INPUT;
+
+if (isWin && !dry) {
   const koffi = require('koffi');
   const user32 = koffi.load('user32.dll');
   const MOUSEINPUT = koffi.struct('LD_MOUSEINPUT', {
@@ -79,17 +82,22 @@ function keyEvent(vk, scan, flags) {
 }
 
 function sendCode(code, up) {
-  if (SCAN[code]) {
+  if (Object.hasOwn(SCAN, code)) {
     const [scan, ext] = SCAN[code];
     keyEvent(0, scan, K_SCAN | (ext ? K_EXT : 0) | (up ? K_UP : 0));
     return true;
   }
-  if (VK[code]) {
+  if (Object.hasOwn(VK, code)) {
     keyEvent(VK[code], 0, up ? K_UP : 0);
     return true;
   }
   return false;
 }
+
+const num = (n) => typeof n === 'number' && Number.isFinite(n);
+const clamp = (n, m) => Math.max(-m, Math.min(m, n));
+const known = (c) => typeof c === 'string' && (Object.hasOwn(SCAN, c) || Object.hasOwn(VK, c));
+const TYPES = new Set(['move', 'down', 'up', 'wheel', 'kd', 'ku', 'combo', 'type']);
 
 class InputController {
   constructor() {
@@ -106,6 +114,7 @@ class InputController {
   }
 
   moveTo(x, y) {
+    if (!num(x) || !num(y)) return;
     const d = this.display || screen.getPrimaryDisplay();
     const b = d.bounds;
     const px = b.x + Math.min(1, Math.max(0, x)) * (b.width - 1);
@@ -117,6 +126,7 @@ class InputController {
   }
 
   handle(id, m) {
+    if (!TYPES.has(m.t)) return;
     this.events++;
     const st = this.state(id);
     switch (m.t) {
@@ -125,7 +135,7 @@ class InputController {
         break;
       case 'down':
       case 'up': {
-        const btn = MOUSE[m.b];
+        const btn = Object.hasOwn(MOUSE, m.b) ? MOUSE[m.b] : null;
         if (!btn) return;
         if (typeof m.x === 'number') this.moveTo(m.x, m.y);
         if (win) mouseEvent(m.t === 'down' ? btn[0] : btn[1], btn[2]);
@@ -134,20 +144,22 @@ class InputController {
       }
       case 'wheel': {
         // Browser: positive dy = scroll down. Windows: positive = scroll up.
-        const dy = Math.round(-m.dy * 120), dx = Math.round(m.dx * 120);
+        if (!num(m.dx) || !num(m.dy)) return;
+        const dy = Math.round(clamp(-m.dy, 50) * 120), dx = Math.round(clamp(m.dx, 50) * 120);
         if (win && dy) mouseEvent(WHEEL, dy);
         if (win && dx) mouseEvent(HWHEEL, dx);
         break;
       }
       case 'kd':
       case 'ku': {
+        if (!known(m.code)) return;
         const up = m.t === 'ku';
         if (win) sendCode(m.code, up);
         if (up) st.keys.delete(m.code); else st.keys.add(m.code);
         break;
       }
       case 'combo':
-        if (!win) return;
+        if (!win || !Array.isArray(m.codes) || m.codes.length > 6 || !m.codes.every(known)) return;
         for (const c of m.codes) sendCode(c, false);
         for (const c of [...m.codes].reverse()) sendCode(c, true);
         break;

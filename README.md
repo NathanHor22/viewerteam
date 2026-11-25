@@ -3,11 +3,12 @@
 Remote desktop between your own Windows PCs, from anywhere, over Tailscale.
 Install it on both PCs and either one can control the other.
 
-- **Streaming:** WebRTC with H.264 (hardware encoding where Windows offers it), 60 fps, adapts to your connection
+- **Streaming:** WebRTC with H.264 (hardware encoding where Windows offers it), up to 240 fps. Matches the lower refresh rate of the two screens and eases off when the link or PC can't keep up
 - **Input:** mouse, scroll, full keyboard by scan code (Shift, Ctrl and Alt combos behave like a real keyboard), Task Manager and Win key buttons
 - **Clipboard:** syncs automatically both ways when you switch in and out of the viewer window
 - **Audio:** optional system sound streaming
-- **Security:** listens only on your Tailscale IP. Devices on your Tailscale account get in without a password; anything else needs one.
+- **Security:** listens only on your Tailscale IP, and media uses only that address. Devices on your Tailscale account get in without a password; anything else needs one. Other websites can't reach it, wrong passwords lock out, and saved passwords are encrypted
+- **Recovery:** short drops resume the same session; a crashed capture or viewer process restarts itself
 - **Lives in the tray:** starts with Windows, shows a red dot and a notification when someone's connected, one click to disconnect them
 
 ## Setup (once per PC)
@@ -26,10 +27,10 @@ From a phone or any other browser on your tailnet, open `http://<pc-name>:8765` 
 ## Viewer tips
 
 - Move the mouse to the top of the window to show the toolbar.
-- **Quality:** *Sharp text* for coding (30 fps, full resolution), *Balanced* for general use (60 fps), *Low bandwidth* for mobile data.
+- **Quality:** *Smoothest* for up to 240 Hz, *Sharp text* for coding (60 fps, full resolution), *Balanced* for general use (up to 120 fps), *Low bandwidth* for mobile data.
 - Windows keeps some shortcuts for itself, such as Alt+Tab, Win+key and Ctrl+Alt+Del. Use the toolbar buttons or go fullscreen.
 
-## Known limits (v0.1)
+## Known limits (v0.2)
 
 - It can't see or control the lock screen, sign-in screen or UAC prompts yet. That needs a Windows service running as SYSTEM, which is planned next. Until then, keep the remote PC signed in.
 - A sleeping PC drops off Tailscale. The *Stay awake* step covers this while it's plugged in.
@@ -39,6 +40,8 @@ From a phone or any other browser on your tailnet, open `http://<pc-name>:8765` 
 ```bash
 npm install
 npm start          # run the app
+npm test           # address-pinning unit tests
+npx electron test/integration.js   # security + recovery checks, isolated
 npm run dist       # build dist/LocalDesk Setup x.y.z.exe (run on Windows)
 ```
 

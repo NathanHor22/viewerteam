@@ -56,8 +56,9 @@
       <div class="item">
         <div><div class="t">Default quality</div><div class="d">Viewers can change it per session from the toolbar.</div></div>
         <select id="quality">
-          <option value="sharp">Sharp text (30 fps, best for code)</option>
-          <option value="balanced">Balanced (60 fps)</option>
+          <option value="smooth">Smoothest (up to 240 Hz)</option>
+          <option value="sharp">Sharp text (60 fps, best for code)</option>
+          <option value="balanced">Balanced (up to 120 fps)</option>
           <option value="low">Low bandwidth (mobile data)</option>
         </select>
       </div>
@@ -74,8 +75,16 @@
         <label class="switch"><input type="checkbox" id="trustTailnet"><span class="track"></span></label>
       </div>
       <div class="item">
-        <div><div class="t">Also allow local network</div><div class="d">Listen on your Wi-Fi too. Devices on it always need the password.</div></div>
+        <div><div class="t">Also allow local network</div><div class="d">Less private: on Wi-Fi the password, typing and clipboard are not encrypted. Leave off unless you trust the network.</div></div>
         <label class="switch"><input type="checkbox" id="lanAccess"><span class="track"></span></label>
+      </div>
+      <div class="item">
+        <div><div class="t">Share clipboard</div><div class="d">Copy and paste between PCs. Turn off to keep clipboards separate.</div></div>
+        <label class="switch"><input type="checkbox" id="clipboardSync"><span class="track"></span></label>
+      </div>
+      <div class="item">
+        <div><div class="t">Streaming privacy</div><div class="d">Hides your account, device names, addresses and password in this window.</div></div>
+        <label class="switch"><input type="checkbox" id="streamMode"><span class="track"></span></label>
       </div>
       <div class="item">
         <div><div class="t">Port</div><div class="d">Must match on both PCs.</div></div>

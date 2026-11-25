@@ -1,18 +1,41 @@
 // LocalDesk main process: tray, dashboard, hosting and viewer windows.
 const {
   app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, desktopCapturer,
-  session, screen, clipboard, Notification, shell,
+  session, screen, clipboard, Notification, shell, powerMonitor, powerSaveBlocker,
 } = require('electron');
 const path = require('path');
+const net = require('net');
 const http = require('http');
 const os = require('os');
 const settings = require('./settings');
 const tailscale = require('./tailscale');
 const setup = require('./setup');
 const { HostServer } = require('./host/server');
+const { ViewerClient } = require('./viewer-client');
 
-// Real interface IPs in WebRTC candidates, so peers can reach each other over Tailscale.
-app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
+// Real interface IPs in WebRTC candidates, so peers can reach each other over
+// Tailscale. src/ice.js strips every address except the session's own.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion,MediaRouter,OptimizationHints,AutofillServerCommunication');
+// The app's pages are all local: no DNS lookups, proxy discovery or background traffic.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
+for (const s of ['no-proxy-server', 'disable-background-networking', 'disable-component-update', 'disable-domain-reliability', 'no-pings', 'disable-background-timer-throttling', 'disable-renderer-backgrounding']) app.commandLine.appendSwitch(s);
+
+// A tray service must outlive a stray error.
+process.on('uncaughtException', (e) => console.error('uncaught', e));
+process.on('unhandledRejection', (e) => console.error('unhandled', e));
+
+app.on('session-created', lockSession);
+function lockSession(ses) {
+  ses.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(file|data|blob|devtools|chrome-devtools):/.test(d.url) }));
+  ses.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'fullscreen' || (!!captureWin && !captureWin.isDestroyed() && wc === captureWin.webContents && (perm === 'display-capture' || perm === 'media'))));
+  ses.setSpellCheckerEnabled(false); // it would download dictionaries
+}
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('will-navigate', (e) => e.preventDefault());
+  wc.on('will-attach-webview', (e) => e.preventDefault());
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+});
+const DEV = !app.isPackaged; // test hooks don't exist in the installed app
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
@@ -21,6 +44,7 @@ const startHidden = process.argv.includes('--hidden');
 let mainWin = null, captureWin = null, tray = null, host = null;
 let quitting = false;
 const viewerWins = new Map(); // ip -> BrowserWindow
+const viewerConns = new Map(); // webContents id -> { ip, client, win }
 const state = {
   hostStatus: 'starting',   // starting | off | waiting | listening | error
   hostError: null,
@@ -39,7 +63,7 @@ function createMainWindow() {
     icon: path.join(ASSETS, 'icon.png'),
     titleBarStyle: process.platform === 'win32' ? 'hidden' : 'default',
     titleBarOverlay: process.platform === 'win32' ? { color: '#0a0a0b', symbolColor: '#8b8b92', height: 36 } : undefined,
-    webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, 'ui', 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: false },
   });
   mainWin.setMenuBarVisibility(false);
   mainWin.loadFile(path.join(__dirname, 'ui', 'index.html'));
@@ -62,12 +86,15 @@ function createCaptureWindow() {
   const ses = session.fromPartition('localdesk-capture');
   // Only this hidden window may capture, and it always gets the chosen screen.
   ses.setDisplayMediaRequestHandler(async (_req, callback) => {
-    const display = selectedDisplay();
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-    const source = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
-    host.input.setDisplay(display);
-    const audio = settings.get().audio && process.platform === 'win32' ? 'loopback' : undefined;
-    callback(audio ? { video: source, audio } : { video: source });
+    try {
+      const display = selectedDisplay();
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+      const source = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
+      if (!source) { callback(null); return; }
+      host.input.setDisplay(display);
+      const audio = settings.get().audio && process.platform === 'win32' ? 'loopback' : undefined;
+      callback(audio ? { video: source, audio } : { video: source });
+    } catch (e) { console.warn('no screen source', e); try { callback(null); } catch { /* already answered */ } }
   });
   captureWin = new BrowserWindow({
     show: false, width: 320, height: 200,
@@ -77,34 +104,46 @@ function createCaptureWindow() {
     },
   });
   captureWin.loadFile(path.join(__dirname, 'host', 'capture.html'));
-  captureWin.webContents.on('render-process-gone', () => {
-    captureWin = null;
-    host && host.disconnectAll();
-    setTimeout(createCaptureWindow, 1000);
+  const win = captureWin;
+  // Viewers stay connected; they're re-joined as soon as the new window is ready.
+  win.webContents.on('render-process-gone', () => {
+    if (captureWin === win) captureWin = null;
+    state.stats = [];
+    if (!win.isDestroyed()) win.destroy();
+    if (!quitting) setTimeout(createCaptureWindow, 500);
   });
+}
+
+function toCapture(channel, data) {
+  if (captureWin && !captureWin.isDestroyed()) captureWin.webContents.send(`capture:${channel}`, data);
 }
 
 function openViewer(ip, name) {
   const existing = viewerWins.get(ip);
   if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
-  const port = settings.get().port;
-  const pw = settings.get().peerPasswords[ip] || '';
+  if (!net.isIP(ip)) return;
   const win = new BrowserWindow({
     width: 1400, height: 860, backgroundColor: '#000', title: `${name || ip} · LocalDesk`,
-    icon: path.join(ASSETS, 'icon.png'), autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'viewer-preload.js'), contextIsolation: true, sandbox: true },
+    icon: path.join(ASSETS, 'icon.png'), autoHideMenuBar: true, show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'viewer-preload.js'), contextIsolation: true, sandbox: true,
+      backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', spellcheck: false,
+    },
   });
+  win.once('ready-to-show', () => win.show());
   win.setMenuBarVisibility(false);
-  const origin = `http://${ip}:${port}`;
-  win.loadURL(`${origin}/#pw=${encodeURIComponent(pw)}`);
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(origin)) e.preventDefault(); });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('did-fail-load', (_e, code, desc) => {
-    if (code === -3) return; // aborted
-    win.loadURL(`data:text/html,${encodeURIComponent(`<body style="background:#0a0a0b;color:#e8e8ea;font:14px Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div><b>Can't reach ${name || ip}</b><p style="color:#8b8b92">${desc}. Is LocalDesk running there with remote control on?</p></div></body>`)}`);
+  const wcId = win.webContents.id;
+  const client = new ViewerClient({
+    ip, port: settings.get().port,
+    getPassword: () => settings.get().peerPasswords[ip] || '',
+    savePassword: (pw) => { const p = settings.get().peerPasswords; if (p[ip] !== pw) settings.set('peerPasswords', { ...p, [ip]: pw }); },
+    emit: (ev, d) => { if (!win.isDestroyed()) win.webContents.send('viewer:socket', ev, d); },
   });
-  win.on('closed', () => viewerWins.delete(ip));
+  viewerConns.set(wcId, { ip, client, win });
+  win.webContents.on('render-process-gone', () => { client.close(4004); if (!win.isDestroyed()) win.webContents.reload(); });
+  win.on('closed', () => { client.close(1000); viewerConns.delete(wcId); viewerWins.delete(ip); });
   viewerWins.set(ip, win);
+  win.loadFile(path.join(__dirname, 'viewer', 'viewer.html'));
 }
 
 // ------------------------------------------------------------------- tray
@@ -136,25 +175,29 @@ function updateTray() {
 
 // ---------------------------------------------------------------- hosting
 
-let reconcileBusy = false;
+let reconcileBusy = false, misses = 0;
 async function reconcileHost() {
   if (reconcileBusy) return;
   reconcileBusy = true;
   try {
     const s = settings.get();
     if (!s.hosting) {
-      await host.stop();
+      misses = 0;
+      if (host.listening) await host.stop();
       state.hostStatus = 'off';
       return;
     }
     const ts = await tailscale.status();
-    state.tailscale = ts;
-    const addr = process.env.LOCALDESK_BIND || (s.lanAccess ? '0.0.0.0' : ts.self && ts.running ? ts.self.ip : null);
+    if (ts.ok || !state.tailscale) state.tailscale = ts;
+    const addr = (DEV && process.env.LOCALDESK_BIND) || (s.lanAccess ? '0.0.0.0' : ts.self && ts.running ? ts.self.ip : null);
     if (!addr) {
-      await host.stop();
+      // One slow answer from Tailscale must not cut off a live session.
+      if (host.listening && ++misses < 6) return;
+      if (host.listening) await host.stop(1012, 'waiting for tailscale');
       state.hostStatus = 'waiting';
       return;
     }
+    misses = 0;
     try {
       await host.start(addr);
       state.hostStatus = 'listening';
@@ -163,17 +206,33 @@ async function reconcileHost() {
       state.hostStatus = 'error';
       state.hostError = e.code === 'EADDRINUSE' ? `Port ${s.port} is already in use` : e.message;
     }
+  } catch (e) {
+    console.error('reconcile', e);
   } finally {
     reconcileBusy = false;
     pushState();
   }
 }
 
+// Keep the PC and its screen awake while someone is connected.
+let blocker = null;
+function keepAwake() {
+  const on = host.list().length > 0;
+  if (on && blocker === null) blocker = powerSaveBlocker.start('prevent-display-sleep');
+  else if (!on && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
+}
+
+let displayTimer = null;
+function displayChanged() {
+  clearTimeout(displayTimer);
+  displayTimer = setTimeout(() => { host.input.setDisplay(selectedDisplay()); toCapture('restart-source'); pushState(); }, 700);
+}
+
 function probe(ip, port) {
   return new Promise((resolve) => {
     const req = http.get({ host: ip, port, path: '/api/info', timeout: 1500 }, (res) => {
       let body = '';
-      res.on('data', (d) => { body += d; });
+      res.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
       res.on('end', () => { try { resolve(JSON.parse(body).app === 'localdesk'); } catch { resolve(false); } });
     });
     req.on('timeout', () => { req.destroy(); resolve(false); });
@@ -238,35 +297,40 @@ async function setSetting(key, value) {
   settings.set(key, value);
   if (key === 'hosting' || key === 'lanAccess' || key === 'port') await reconcileHost();
   if (key === 'hosting' && !value) host.disconnectAll();
-  if ((key === 'displayId' || key === 'audio') && captureWin) {
-    host.input.setDisplay(selectedDisplay());
-    captureWin.webContents.send('capture:restart-source');
-  }
+  if (key === 'trustTailnet' && !value) host.disconnectBy('tailnet');
+  if (key === 'displayId' || key === 'audio') displayChanged();
   pushState();
 }
 
 // -------------------------------------------------------------------- IPC
 
 function wireIpc() {
-  ipcMain.handle('capture:config', () => ({ audio: settings.get().audio }));
-  ipcMain.on('capture:signal', (_e, { id, msg }) => host.sendTo(id, msg));
-  ipcMain.on('capture:stats', (_e, s) => { state.stats = s; pushState(); });
-  ipcMain.on('capture:ready', () => {});
+  // Every message is checked against the window it's allowed to come from.
+  const is = (win, e) => !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+  const from = (get, reg) => (ch, fn) => ipcMain[reg](ch, (e, ...a) => { if (is(get(), e)) return fn(...a); if (reg === 'handle') throw new Error('denied'); return undefined; });
+  const capOn = from(() => captureWin, 'on'), capDo = from(() => captureWin, 'handle'), ui = from(() => mainWin, 'handle');
+  const viewer = (e) => { const c = viewerConns.get(e.sender.id); return c && is(c.win, e) ? c : null; };
 
-  ipcMain.handle('ui:state', () => publicState());
-  ipcMain.handle('ui:set', (_e, key, value) => setSetting(key, value));
-  ipcMain.handle('ui:connect', (_e, ip, name) => openViewer(ip, name));
-  ipcMain.handle('ui:disconnect', (_e, id) => (id ? host.disconnect(id) : host.disconnectAll()));
-  ipcMain.handle('ui:refresh', () => refreshAll());
-  ipcMain.handle('ui:copy', (_e, text) => clipboard.writeText(String(text)));
-  ipcMain.handle('ui:open', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
-  ipcMain.handle('ui:new-password', () => {
-    const pw = require('crypto').randomBytes(6).toString('base64url');
-    settings.set('password', pw);
+  capDo('capture:config', () => ({ audio: settings.get().audio, hz: selectedDisplay().displayFrequency }));
+  capOn('capture:signal', ({ id, msg }) => host.sendTo(id, msg));
+  capOn('capture:input', ({ id, msg }) => host.applyInput(id, msg));
+  capOn('capture:stats', (s) => { state.stats = s; if (mainWin && mainWin.isVisible()) pushState(); });
+  capOn('capture:ready', () => { for (const v of host.list()) toCapture('join', { id: v.id, quality: v.quality, v2: v.v2, hz: v.hz }); });
+
+  ui('ui:state', () => publicState());
+  ui('ui:set', (key, value) => (['password', 'peerPasswords', 'autostartAsked'].includes(key) ? undefined : setSetting(key, value)));
+  ui('ui:connect', (ip, name) => openViewer(String(ip), name));
+  ui('ui:disconnect', (id) => (id ? host.disconnect(id) : host.disconnectAll()));
+  ui('ui:refresh', () => refreshAll());
+  ui('ui:copy', (text) => clipboard.writeText(String(text)));
+  ui('ui:open', (url) => { if (/^https:\/\/tailscale\.com\//.test(url)) shell.openExternal(url); });
+  ui('ui:new-password', () => {
+    settings.set('password', settings.newPassword());
+    host.disconnectBy('password'); // the old password stops working right away
     pushState();
-    return pw;
+    return settings.get().password;
   });
-  ipcMain.handle('ui:setup', async (_e, step, opts) => {
+  ui('ui:setup', async (step, opts) => {
     const r = await setup.apply(step, opts);
     state.setup = await setup.check();
     pushState();
@@ -274,14 +338,13 @@ function wireIpc() {
   });
 
   // Viewer windows
-  ipcMain.on('viewer:name', (e) => { e.returnValue = os.hostname(); });
-  ipcMain.handle('viewer:clip-read', () => clipboard.readText());
-  ipcMain.on('viewer:clip-write', (_e, t) => clipboard.writeText(String(t)));
-  ipcMain.on('viewer:save-password', (_e, ip, pw) => {
-    const s = settings.get();
-    settings.set('peerPasswords', { ...s.peerPasswords, [ip]: String(pw) });
-  });
-  ipcMain.on('viewer:close', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
+  ipcMain.on('viewer:info', (e) => { e.returnValue = viewerConns.has(e.sender.id) ? { name: os.hostname(), quality: settings.get().quality, hz: screen.getDisplayMatching(viewerConns.get(e.sender.id).win.getBounds()).displayFrequency } : null; });
+  ipcMain.handle('viewer:clip-read', (e) => (viewer(e) && settings.get().clipboardSync ? clipboard.readText() : ''));
+  ipcMain.on('viewer:clip-write', (e, t) => { if (viewer(e) && settings.get().clipboardSync) clipboard.writeText(String(t).slice(0, 500000)); });
+  ipcMain.on('viewer:open', (e) => viewer(e)?.client.open());
+  ipcMain.on('viewer:send', (e, msg) => viewer(e)?.client.send(msg));
+  ipcMain.on('viewer:close-socket', (e, code) => viewer(e)?.client.close(code));
+  ipcMain.on('viewer:close', (e) => viewer(e)?.win.close());
 }
 
 // -------------------------------------------------------------------- app
@@ -292,14 +355,15 @@ app.on('window-all-closed', (e) => e.preventDefault()); // keep running in the t
 
 app.whenReady().then(async () => {
   settings.load();
+  lockSession(session.defaultSession);
   host = new HostServer({ settings: settings.get, version: app.getVersion() });
-  host.on('change', pushState);
+  host.on('change', () => { keepAwake(); pushState(); });
   host.on('join', (v) => {
-    if (captureWin) captureWin.webContents.send('capture:join', { id: v.id, quality: v.quality });
+    toCapture('join', { id: v.id, quality: v.quality, v2: v.v2, hz: v.hz });
     if (Notification.isSupported()) new Notification({ title: 'LocalDesk', body: `${v.name} is now controlling this PC`, silent: true }).show();
   });
-  host.on('leave', (v) => { if (captureWin) captureWin.webContents.send('capture:leave', v); state.stats = state.stats.filter((s) => s.id !== v.id); });
-  host.on('signal', (d) => { if (captureWin) captureWin.webContents.send('capture:signal', d); });
+  host.on('leave', (v) => { toCapture('leave', v); state.stats = state.stats.filter((s) => s.id !== v.id); });
+  host.on('signal', (d) => { toCapture('signal', d); });
 
   wireIpc();
   tray = new Tray(trayIcon(false));
@@ -308,7 +372,7 @@ app.whenReady().then(async () => {
   createMainWindow();
 
   // First run on Windows: start with Windows by default.
-  if (setup.isWin && !settings.get().autostartAsked) {
+  if (!DEV && setup.isWin && !settings.get().autostartAsked) {
     app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
     settings.get().autostartAsked = true;
     settings.save();
@@ -316,9 +380,12 @@ app.whenReady().then(async () => {
 
   await refreshAll();
   setInterval(reconcileHost, 5000);   // picks up Tailscale coming online after boot
-  setInterval(() => { if (mainWin && mainWin.isVisible()) refreshPeers(); }, 10000);
+  setInterval(() => { if (mainWin && mainWin.isVisible()) refreshPeers().catch(() => {}); }, 10000);
+  powerMonitor.on('resume', () => { reconcileHost(); displayChanged(); });
+  powerMonitor.on('unlock-screen', displayChanged);
   screen.on('display-added', pushState);
-  screen.on('display-removed', pushState);
+  screen.on('display-removed', displayChanged);
+  screen.on('display-metrics-changed', (_e, _d, what) => { if (what.some((w) => w !== 'workArea')) displayChanged(); });
 
-  if (process.env.LOCALDESK_SELFTEST) require('../test/selftest')({ host, openViewer, viewerWins, mainWin, state, settings });
+  if (DEV && process.env.LOCALDESK_SELFTEST) require('../test/selftest')({ host, openViewer, viewerWins, mainWin, state, settings });
 });

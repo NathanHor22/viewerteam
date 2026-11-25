@@ -1,51 +1,76 @@
-// Persistent settings, stored as JSON in the user's app data folder.
+// Persistent settings, stored as JSON in the user's app data folder. Passwords
+// are encrypted with the Windows account key (DPAPI) when it's available.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { app } = require('electron');
+const { app, safeStorage } = require('electron');
 
 const DEFAULTS = {
   hosting: true,            // allow this PC to be controlled
   port: 8765,
-  quality: 'balanced',      // sharp | balanced | low
+  quality: 'balanced',      // smooth | balanced | sharp | low
   displayId: null,          // null = primary display
   audio: false,             // stream system audio
   trustTailnet: true,       // your own Tailscale devices connect without a password
   lanAccess: false,         // also listen on the local network, not only Tailscale
+  clipboardSync: true,      // let viewers read and write this PC's clipboard
+  streamMode: false,        // hide account, names and addresses in the dashboard
   password: null,           // generated on first run
   peerPasswords: {},        // passwords remembered for other hosts, by IP
   autostartAsked: false,
 };
+const SECRET = ['password', 'peerPasswords'];
+const VALID = {
+  port: (v) => Number.isInteger(v) && v >= 1024 && v <= 65535,
+  quality: (v) => ['smooth', 'balanced', 'sharp', 'low'].includes(v),
+  displayId: (v) => v === null || typeof v === 'string',
+  password: (v) => typeof v === 'string' && v.length >= 8,
+  peerPasswords: (v) => !!v && typeof v === 'object',
+};
+const valid = (k, v) => (VALID[k] ? VALID[k](v) : typeof v === typeof DEFAULTS[k]);
+const newPassword = () => crypto.randomBytes(12).toString('base64url');
 
 let file;
 let data;
 
 function load() {
   file = path.join(app.getPath('userData'), 'settings.json');
-  try {
-    data = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
-  } catch {
-    data = { ...DEFAULTS };
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (e) {
+    if (e.code !== 'ENOENT') { try { fs.copyFileSync(file, `${file}.bad`); } catch { /* best effort */ } }
   }
-  if (!data.password) {
-    data.password = crypto.randomBytes(6).toString('base64url');
-    save();
+  if (raw.secrets) {
+    try { Object.assign(raw, JSON.parse(safeStorage.decryptString(Buffer.from(raw.secrets, 'base64')))); } catch { /* other account: new password */ }
   }
+  data = { ...DEFAULTS };
+  for (const k of Object.keys(DEFAULTS)) if (k in raw && valid(k, raw[k])) data[k] = raw[k];
+  if (!data.password) data.password = newPassword();
+  save(); // also encrypts passwords saved by older versions
   return data;
 }
 
 function save() {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  const out = { ...data };
+  if (safeStorage.isEncryptionAvailable()) {
+    const secrets = {};
+    for (const k of SECRET) { secrets[k] = out[k]; delete out[k]; }
+    out.secrets = safeStorage.encryptString(JSON.stringify(secrets)).toString('base64');
+  }
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(out, null, 2), { mode: 0o600 });
+    fs.renameSync(`${file}.tmp`, file); // never leaves a half-written file
+  } catch (e) { console.warn('settings not saved:', e.message); }
 }
 
 function get() { return data; }
 
 function set(key, value) {
-  if (!(key in DEFAULTS)) throw new Error(`unknown setting ${key}`);
+  if (!Object.hasOwn(DEFAULTS, key)) throw new Error(`unknown setting ${key}`);
+  if (!valid(key, value)) throw new Error(`bad value for ${key}`);
   data[key] = value;
   save();
   return data;
 }
 
-module.exports = { load, get, set, save };
+module.exports = { load, get, set, save, newPassword };

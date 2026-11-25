@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let S = null;
 let showPw = false;
+let address = '-';
 
 function toast(t) {
   const el = $('toast');
@@ -13,9 +14,11 @@ function toast(t) {
 
 const OS_ICON = { windows: '⊞', macOS: '', linux: '🐧', iOS: '📱', android: '📱' };
 
+const hide = (t) => (S.settings.streamMode ? '••••••' : t);
+
 function hostPill() {
   const h = S.host, n = h.viewers.length;
-  if (n) return ['live', `Being controlled by ${h.viewers.map((v) => v.name).join(', ')}`];
+  if (n) return ['live', `Being controlled by ${h.viewers.map((v) => hide(v.name)).join(', ')}`];
   switch (h.status) {
     case 'listening': return ['ok', h.addr === '0.0.0.0' ? 'Ready on Tailscale and local network' : 'Ready on Tailscale'];
     case 'waiting': return ['warn', 'Waiting for Tailscale'];
@@ -28,17 +31,19 @@ function hostPill() {
 function fmtStats(st) {
   if (!st) return 'Negotiating…';
   const enc = st.encoder ? `${st.codec} · ${st.encoder}${st.hardware ? ' (hardware)' : ''}` : st.codec;
-  return [st.width && `${st.width}×${st.height}`, `${st.fps} fps`, `${st.mbps} Mbps`, enc, st.rttMs != null && `${st.rttMs} ms`].filter(Boolean).join(' · ');
+  return [st.width && `${st.width}×${st.height}`, `${st.fps} fps`, `${st.mbps} Mbps`, enc, st.rttMs != null && `${st.rttMs} ms`, st.loss > 0 && `${st.loss}% loss`].filter(Boolean).join(' · ');
 }
 
 function renderHost() {
   const s = S.settings, h = S.host;
-  $('machine').textContent = S.machine;
+  $('machine').textContent = hide(S.machine);
   $('hosting').checked = s.hosting;
   const [cls, text] = hostPill();
   $('hostPill').className = `pill ${cls}`;
   $('hostStatus').textContent = text;
-  $('addr').textContent = h.url || (h.addr ? `http://${h.addr}:${s.port}` : '-');
+  address = h.url || (h.addr ? `http://${h.addr}:${s.port}` : '-');
+  $('addr').textContent = hide(address);
+  if (s.streamMode) showPw = false;
   $('pw').textContent = showPw ? s.password : '••••••••';
   $('pwShow').textContent = showPw ? 'Hide' : 'Show';
   $('pwHint').textContent = s.trustTailnet ? '(only needed for browsers or devices outside your tailnet)' : '';
@@ -46,8 +51,8 @@ function renderHost() {
 
   $('sessions').innerHTML = h.viewers.map((v) => {
     const st = h.stats.find((x) => x.id === v.id);
-    return `<div class="session"><span class="who">${esc(v.name)}</span>
-      <span class="stats">${esc(fmtStats(st))}</span>
+    return `<div class="session"><span class="who">${esc(hide(v.name))}</span>
+      <span class="stats">${esc(v.reconnecting ? 'Connection lost, waiting for it to return…' : fmtStats(st))}</span>
       <button class="sm danger" data-kick="${v.id}">Disconnect</button></div>`;
   }).join('');
 }
@@ -64,7 +69,7 @@ function renderDevices() {
     $('devices').innerHTML = `<div class="card empty"><b>Tailscale is ${esc((ts.state || 'stopped').toLowerCase())}.</b><br>Open Tailscale and sign in to see your devices.</div>`;
     return;
   }
-  $('tsLine').textContent = ts.self ? `${ts.self.login || ''} · this PC is ${ts.self.ip}` : '';
+  $('tsLine').textContent = ts.self ? hide(`${ts.self.login || ''} · this PC is ${ts.self.ip}`) : '';
   if (!S.peers.length) {
     $('devices').innerHTML = `<div class="card empty"><b>No other devices yet.</b><br>Install Tailscale and LocalDesk on your other PC with the same Tailscale account.</div>`;
     return;
@@ -73,7 +78,7 @@ function renderDevices() {
     const status = !p.online ? 'Offline' : p.localdesk ? 'LocalDesk ready' : 'Online, LocalDesk not running';
     return `<div class="card device ${p.online ? '' : 'off'}">
       <div class="top"><div class="icon">${esc(OS_ICON[p.os] || '▢')}</div>
-        <div><div class="name">${esc(p.name)}</div><div class="meta mono">${esc(p.ip)}</div></div></div>
+        <div><div class="name">${esc(hide(p.name))}</div><div class="meta mono">${esc(hide(p.ip))}</div></div></div>
       <div class="actions"><span class="pill ${p.localdesk ? 'ok' : p.online ? 'warn' : ''}"><span class="dot"></span>${esc(status)}</span>
         <button class="${p.localdesk ? 'primary' : ''}" data-connect="${esc(p.ip)}" data-name="${esc(p.name)}" ${p.online ? '' : 'disabled'}>Connect</button></div>
     </div>`;
@@ -115,6 +120,8 @@ function renderSettings() {
   $('audio').checked = s.audio;
   $('trustTailnet').checked = s.trustTailnet;
   $('lanAccess').checked = s.lanAccess;
+  $('clipboardSync').checked = s.clipboardSync;
+  $('streamMode').checked = s.streamMode;
   if (document.activeElement !== $('port')) $('port').value = s.port;
   const disp = $('display');
   const opts = S.displays.map((d) => `<option value="${esc(d.id)}">${esc(d.label)} · ${esc(d.size)}</option>`).join('');
@@ -137,7 +144,7 @@ document.addEventListener('click', async (e) => {
   if (!t) return;
   if (t.dataset.connect) { window.ld.connect(t.dataset.connect, t.dataset.name); return; }
   if (t.dataset.kick) { window.ld.disconnect(Number(t.dataset.kick)); return; }
-  if (t.dataset.copy === 'addr') { window.ld.copy($('addr').textContent); toast('Address copied'); return; }
+  if (t.dataset.copy === 'addr') { window.ld.copy(address); toast('Address copied'); return; }
   if (t.dataset.setupOff) { await window.ld.setup(t.dataset.setupOff, { enabled: false }); return; }
   if (t.dataset.setup) {
     const item = SETUP.find((x) => x.key === t.dataset.setup);
@@ -151,13 +158,15 @@ document.addEventListener('click', async (e) => {
 $('refresh').onclick = async () => { toast('Refreshing…'); await window.ld.refresh(); };
 $('pwShow').onclick = () => { showPw = !showPw; renderHost(); };
 $('pwCopy').onclick = () => { window.ld.copy(S.settings.password); toast('Password copied'); };
-$('pwNew').onclick = async () => { await window.ld.newPassword(); showPw = true; toast('New password set'); };
+$('pwNew').onclick = async () => { await window.ld.newPassword(); showPw = !S.settings.streamMode; toast('New password set'); };
 $('hosting').onchange = (e) => window.ld.set('hosting', e.target.checked);
 $('quality').onchange = (e) => window.ld.set('quality', e.target.value);
 $('display').onchange = (e) => window.ld.set('displayId', e.target.value);
 $('audio').onchange = (e) => window.ld.set('audio', e.target.checked);
 $('trustTailnet').onchange = (e) => window.ld.set('trustTailnet', e.target.checked);
 $('lanAccess').onchange = (e) => window.ld.set('lanAccess', e.target.checked);
+$('clipboardSync').onchange = (e) => window.ld.set('clipboardSync', e.target.checked);
+$('streamMode').onchange = (e) => window.ld.set('streamMode', e.target.checked);
 $('port').onchange = (e) => {
   const v = Number(e.target.value);
   if (v >= 1024 && v <= 65535) window.ld.set('port', v); else toast('Port must be 1024-65535');

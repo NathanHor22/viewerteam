@@ -1,12 +1,13 @@
 {
   "name": "localdesk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Remote desktop for your own PCs over Tailscale",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis --x64",
-    "selftest": "LOCALDESK_SELFTEST=1 electron ."
+    "selftest": "LOCALDESK_SELFTEST=1 electron .",
+    "test": "node --test test/unit.test.js"
   },
   "author": "Nathan Hor",
   "license": "UNLICENSED",
@@ -59,6 +60,14 @@
     },
     "extraMetadata": {
       "main": "src/main.js"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "enableCookieEncryption": true
     }
   }
 }
