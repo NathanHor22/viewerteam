@@ -42,6 +42,7 @@ npm install
 npm start          # run the app
 npm test           # address-pinning unit tests
 npx electron test/integration.js   # security + recovery checks, isolated
+npx electron test/lifecycle.js     # idle windows are freed and come back
 npm run dist       # build dist/LocalDesk Setup x.y.z.exe (run on Windows)
 ```
 

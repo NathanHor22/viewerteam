@@ -36,6 +36,12 @@ app.on('web-contents-created', (_e, wc) => {
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
 });
 const DEV = !app.isPackaged; // test hooks don't exist in the installed app
+// Show frames the moment they decode: no smoothing buffer here (Force) or in
+// plain browsers watching this PC (ForceSend, sent along with the video).
+app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/');
+// Windows nobody is using are closed, which ends their process and frees its memory.
+const IDLE_MS = (DEV && Number(process.env.LOCALDESK_IDLE_MS)) || 30000;
+const KEEP_WARM = DEV && !!process.env.LOCALDESK_KEEP_WARM;
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
@@ -56,10 +62,11 @@ const state = {
 
 // ---------------------------------------------------------------- windows
 
-function createMainWindow() {
+let mainIdle = null;
+function createMainWindow(show) {
   mainWin = new BrowserWindow({
     width: 980, height: 700, minWidth: 760, minHeight: 520,
-    show: !startHidden, backgroundColor: '#0a0a0b', title: 'LocalDesk',
+    show, backgroundColor: '#0a0a0b', title: 'LocalDesk',
     icon: path.join(ASSETS, 'icon.png'),
     titleBarStyle: process.platform === 'win32' ? 'hidden' : 'default',
     titleBarOverlay: process.platform === 'win32' ? { color: '#0a0a0b', symbolColor: '#8b8b92', height: 36 } : undefined,
@@ -67,12 +74,20 @@ function createMainWindow() {
   });
   mainWin.setMenuBarVisibility(false);
   mainWin.loadFile(path.join(__dirname, 'ui', 'index.html'));
-  mainWin.on('close', (e) => { if (!quitting) { e.preventDefault(); mainWin.hide(); } });
-  mainWin.on('show', () => refreshAll());
+  const win = mainWin;
+  win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    win.hide();
+    clearTimeout(mainIdle);
+    if (!KEEP_WARM) mainIdle = setTimeout(() => { if (!win.isDestroyed() && !win.isVisible()) win.destroy(); }, IDLE_MS);
+  });
+  win.on('closed', () => { if (mainWin === win) mainWin = null; });
+  win.on('show', () => { clearTimeout(mainIdle); refreshAll().catch((e) => console.error('refresh', e)); });
 }
 
 function showMain() {
-  if (!mainWin) createMainWindow();
+  if (!mainWin) createMainWindow(true);
   mainWin.show();
   mainWin.focus();
 }
@@ -80,6 +95,21 @@ function showMain() {
 function selectedDisplay() {
   const id = settings.get().displayId;
   return screen.getAllDisplays().find((d) => String(d.id) === String(id)) || screen.getPrimaryDisplay();
+}
+
+let captureIdle = null;
+// The capture process exists only while someone is (or may soon be) watching.
+function wantCapture() {
+  clearTimeout(captureIdle);
+  if (host.list().length) { if (!captureWin && !quitting) createCaptureWindow(); return; }
+  if (KEEP_WARM) return;
+  captureIdle = setTimeout(() => {
+    if (host.list().length || !captureWin) return;
+    const win = captureWin;
+    captureWin = null;
+    state.stats = [];
+    if (!win.isDestroyed()) win.destroy();
+  }, IDLE_MS);
 }
 
 function createCaptureWindow() {
@@ -110,7 +140,7 @@ function createCaptureWindow() {
     if (captureWin === win) captureWin = null;
     state.stats = [];
     if (!win.isDestroyed()) win.destroy();
-    if (!quitting) setTimeout(createCaptureWindow, 500);
+    if (!quitting) setTimeout(wantCapture, 500);
   });
 }
 
@@ -357,7 +387,7 @@ app.whenReady().then(async () => {
   settings.load();
   lockSession(session.defaultSession);
   host = new HostServer({ settings: settings.get, version: app.getVersion() });
-  host.on('change', () => { keepAwake(); pushState(); });
+  host.on('change', () => { keepAwake(); wantCapture(); pushState(); });
   host.on('join', (v) => {
     toCapture('join', { id: v.id, quality: v.quality, v2: v.v2, hz: v.hz });
     if (Notification.isSupported()) new Notification({ title: 'LocalDesk', body: `${v.name} is now controlling this PC`, silent: true }).show();
@@ -368,8 +398,8 @@ app.whenReady().then(async () => {
   wireIpc();
   tray = new Tray(trayIcon(false));
   tray.on('click', showMain);
-  createCaptureWindow();
-  createMainWindow();
+  if (KEEP_WARM) createCaptureWindow();
+  if (KEEP_WARM || !startHidden) createMainWindow(!startHidden);
 
   // First run on Windows: start with Windows by default.
   if (!DEV && setup.isWin && !settings.get().autostartAsked) {

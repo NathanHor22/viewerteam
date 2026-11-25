@@ -7,7 +7,7 @@ const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-it-'));
 const PORT = 18766, NETLOG = path.join(ud, 'net.json');
 app.setPath('userData', ud);
 fs.writeFileSync(path.join(ud, 'settings.json'), JSON.stringify({ port: PORT, quality: 'smooth', password: 'integration-pw', peerPasswords: { '127.0.0.1': 'integration-pw' }, autostartAsked: true, trustTailnet: false }));
-process.env.LOCALDESK_BIND = '127.0.0.1'; process.env.LOCALDESK_DRY_INPUT = '1';
+process.env.LOCALDESK_BIND = '127.0.0.1'; process.env.LOCALDESK_DRY_INPUT = '1'; process.env.LOCALDESK_KEEP_WARM = '1';
 process.argv.push('--hidden');
 app.commandLine.appendSwitch('allow-loopback-in-peer-connection');
 app.commandLine.appendSwitch('log-net-log', NETLOG);
