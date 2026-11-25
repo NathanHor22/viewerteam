@@ -1,0 +1,167 @@
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let S = null;
+let showPw = false;
+
+function toast(t) {
+  const el = $('toast');
+  el.textContent = t;
+  el.classList.add('show');
+  clearTimeout(toast.h);
+  toast.h = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+const OS_ICON = { windows: '⊞', macOS: '', linux: '🐧', iOS: '📱', android: '📱' };
+
+function hostPill() {
+  const h = S.host, n = h.viewers.length;
+  if (n) return ['live', `Being controlled by ${h.viewers.map((v) => v.name).join(', ')}`];
+  switch (h.status) {
+    case 'listening': return ['ok', h.addr === '0.0.0.0' ? 'Ready on Tailscale and local network' : 'Ready on Tailscale'];
+    case 'waiting': return ['warn', 'Waiting for Tailscale'];
+    case 'off': return ['', 'Remote control is off'];
+    case 'error': return ['bad', h.error || 'Something went wrong'];
+    default: return ['', 'Starting…'];
+  }
+}
+
+function fmtStats(st) {
+  if (!st) return 'Negotiating…';
+  const enc = st.encoder ? `${st.codec} · ${st.encoder}${st.hardware ? ' (hardware)' : ''}` : st.codec;
+  return [st.width && `${st.width}×${st.height}`, `${st.fps} fps`, `${st.mbps} Mbps`, enc, st.rttMs != null && `${st.rttMs} ms`].filter(Boolean).join(' · ');
+}
+
+function renderHost() {
+  const s = S.settings, h = S.host;
+  $('machine').textContent = S.machine;
+  $('hosting').checked = s.hosting;
+  const [cls, text] = hostPill();
+  $('hostPill').className = `pill ${cls}`;
+  $('hostStatus').textContent = text;
+  $('addr').textContent = h.url || (h.addr ? `http://${h.addr}:${s.port}` : '-');
+  $('pw').textContent = showPw ? s.password : '••••••••';
+  $('pwShow').textContent = showPw ? 'Hide' : 'Show';
+  $('pwHint').textContent = s.trustTailnet ? '(only needed for browsers or devices outside your tailnet)' : '';
+  $('details').style.opacity = s.hosting ? 1 : 0.5;
+
+  $('sessions').innerHTML = h.viewers.map((v) => {
+    const st = h.stats.find((x) => x.id === v.id);
+    return `<div class="session"><span class="who">${esc(v.name)}</span>
+      <span class="stats">${esc(fmtStats(st))}</span>
+      <button class="sm danger" data-kick="${v.id}">Disconnect</button></div>`;
+  }).join('');
+}
+
+function renderDevices() {
+  const ts = S.tailscale;
+  if (!ts || !ts.installed) {
+    $('tsLine').textContent = '';
+    $('devices').innerHTML = `<div class="card empty"><b>Tailscale isn't installed.</b><br>Install it on both PCs and sign in with the same account. Your devices will show up here.</div>`;
+    return;
+  }
+  if (!ts.running) {
+    $('tsLine').textContent = '';
+    $('devices').innerHTML = `<div class="card empty"><b>Tailscale is ${esc((ts.state || 'stopped').toLowerCase())}.</b><br>Open Tailscale and sign in to see your devices.</div>`;
+    return;
+  }
+  $('tsLine').textContent = ts.self ? `${ts.self.login || ''} · this PC is ${ts.self.ip}` : '';
+  if (!S.peers.length) {
+    $('devices').innerHTML = `<div class="card empty"><b>No other devices yet.</b><br>Install Tailscale and LocalDesk on your other PC with the same Tailscale account.</div>`;
+    return;
+  }
+  $('devices').innerHTML = S.peers.map((p) => {
+    const status = !p.online ? 'Offline' : p.localdesk ? 'LocalDesk ready' : 'Online, LocalDesk not running';
+    return `<div class="card device ${p.online ? '' : 'off'}">
+      <div class="top"><div class="icon">${esc(OS_ICON[p.os] || '▢')}</div>
+        <div><div class="name">${esc(p.name)}</div><div class="meta mono">${esc(p.ip)}</div></div></div>
+      <div class="actions"><span class="pill ${p.localdesk ? 'ok' : p.online ? 'warn' : ''}"><span class="dot"></span>${esc(status)}</span>
+        <button class="${p.localdesk ? 'primary' : ''}" data-connect="${esc(p.ip)}" data-name="${esc(p.name)}" ${p.online ? '' : 'disabled'}>Connect</button></div>
+    </div>`;
+  }).join('');
+}
+
+const SETUP = [
+  { key: 'tailscale', title: 'Tailscale', desc: 'Connects your PCs securely from anywhere, no port forwarding.',
+    action: (st) => (!st.installed ? ['Download', () => window.ld.open('https://tailscale.com/download/windows')] : ['Sign in', () => window.ld.setup('tailscale-login')]) },
+  { key: 'autostart', title: 'Start with Windows', desc: 'Runs quietly in the tray after every reboot.',
+    action: () => ['Turn on', () => window.ld.setup('autostart', { enabled: true })] },
+  { key: 'awake', title: 'Stay awake when plugged in', desc: 'No sleep or hibernate on AC power; laptops keep running with the lid closed. Battery behaviour is unchanged.',
+    action: () => ['Apply', () => window.ld.setup('awake')], admin: true },
+  { key: 'firewall', title: 'Firewall rule', desc: 'Allows LocalDesk through Windows Firewall from Tailscale devices only.',
+    action: () => ['Add rule', () => window.ld.setup('firewall')], admin: true },
+];
+
+function renderSetup() {
+  const st = S.setup;
+  if (!st) return;
+  const items = SETUP.filter((x) => x.key === 'tailscale' || st[x.key].supported);
+  const done = items.filter((x) => st[x.key].done).length;
+  $('setupLine').textContent = done === items.length ? 'All set' : `${done} of ${items.length} done`;
+  $('setup').innerHTML = items.map((x, i) => {
+    const s = st[x.key];
+    const [label] = x.action(s);
+    return `<div class="item"><div class="setup-row"><div class="check ${s.done ? 'done' : ''}">✓</div>
+      <div><div class="t">${x.title}</div><div class="d">${x.desc}</div></div></div>
+      ${s.done
+        ? (x.key === 'autostart' ? '<button class="ghost sm" data-setup-off="autostart">Turn off</button>' : '<span class="muted">Done</span>')
+        : `<button class="${i === items.findIndex((y) => !st[y.key].done) ? 'primary' : ''}" data-setup="${x.key}">${label}${x.admin ? ' 🛡' : ''}</button>`}
+    </div>`;
+  }).join('');
+}
+
+function renderSettings() {
+  const s = S.settings;
+  $('quality').value = s.quality;
+  $('audio').checked = s.audio;
+  $('trustTailnet').checked = s.trustTailnet;
+  $('lanAccess').checked = s.lanAccess;
+  if (document.activeElement !== $('port')) $('port').value = s.port;
+  const disp = $('display');
+  const opts = S.displays.map((d) => `<option value="${esc(d.id)}">${esc(d.label)} · ${esc(d.size)}</option>`).join('');
+  if (disp.dataset.opts !== opts) { disp.innerHTML = opts; disp.dataset.opts = opts; }
+  disp.value = s.displayId && S.displays.some((d) => d.id === s.displayId) ? s.displayId : S.displays.find((d) => d.label.includes('primary'))?.id;
+  $('foot').textContent = `LocalDesk ${S.version}`;
+}
+
+function render(state) {
+  S = state;
+  renderHost();
+  renderDevices();
+  renderSetup();
+  renderSettings();
+}
+
+// ---------- events
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.dataset.connect) { window.ld.connect(t.dataset.connect, t.dataset.name); return; }
+  if (t.dataset.kick) { window.ld.disconnect(Number(t.dataset.kick)); return; }
+  if (t.dataset.copy === 'addr') { window.ld.copy($('addr').textContent); toast('Address copied'); return; }
+  if (t.dataset.setupOff) { await window.ld.setup(t.dataset.setupOff, { enabled: false }); return; }
+  if (t.dataset.setup) {
+    const item = SETUP.find((x) => x.key === t.dataset.setup);
+    t.disabled = true;
+    const r = await item.action(S.setup[item.key])[1]();
+    t.disabled = false;
+    if (r && r.ok === false) toast(item.admin ? 'Cancelled or needs admin approval' : (r.error || 'Failed'));
+    return;
+  }
+});
+$('refresh').onclick = async () => { toast('Refreshing…'); await window.ld.refresh(); };
+$('pwShow').onclick = () => { showPw = !showPw; renderHost(); };
+$('pwCopy').onclick = () => { window.ld.copy(S.settings.password); toast('Password copied'); };
+$('pwNew').onclick = async () => { await window.ld.newPassword(); showPw = true; toast('New password set'); };
+$('hosting').onchange = (e) => window.ld.set('hosting', e.target.checked);
+$('quality').onchange = (e) => window.ld.set('quality', e.target.value);
+$('display').onchange = (e) => window.ld.set('displayId', e.target.value);
+$('audio').onchange = (e) => window.ld.set('audio', e.target.checked);
+$('trustTailnet').onchange = (e) => window.ld.set('trustTailnet', e.target.checked);
+$('lanAccess').onchange = (e) => window.ld.set('lanAccess', e.target.checked);
+$('port').onchange = (e) => {
+  const v = Number(e.target.value);
+  if (v >= 1024 && v <= 65535) window.ld.set('port', v); else toast('Port must be 1024-65535');
+};
+
+window.ld.onState(render);
+window.ld.state().then(render);

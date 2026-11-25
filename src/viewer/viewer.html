@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>LocalDesk</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="stylesheet" href="viewer.css">
+</head><body>
+<div id="stage">
+  <video id="v" autoplay playsinline muted tabindex="0"></video>
+  <div id="status" class="overlay"><div class="spinner"></div><span id="statusText">Connecting…</span></div>
+  <form id="login" class="overlay hidden">
+    <div class="card">
+      <div class="title">Password required</div>
+      <div class="sub" id="loginSub">Enter the password shown in LocalDesk on the other PC.</div>
+      <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+      <button type="submit" class="primary">Connect</button>
+      <div class="err" id="err"></div>
+    </div>
+  </form>
+</div>
+
+<div id="bar">
+  <div class="left">
+    <span class="dot" id="dot"></span>
+    <span id="hostName">LocalDesk</span>
+    <span class="stat" id="stats"></span>
+  </div>
+  <div class="right">
+    <select id="quality" title="Stream quality">
+      <option value="sharp">Sharp text</option>
+      <option value="balanced">Balanced</option>
+      <option value="low">Low bandwidth</option>
+    </select>
+    <button id="btnClipSend" title="Send your clipboard to the remote PC">Send clipboard</button>
+    <button id="btnClipGet" title="Copy the remote PC's clipboard to yours">Get clipboard</button>
+    <button id="btnType" title="Type text on the remote PC">Type text</button>
+    <button id="btnTask" title="Ctrl+Shift+Esc">Task Manager</button>
+    <button id="btnWin" title="Windows key">⊞</button>
+    <button id="btnAudio" title="Unmute remote audio">🔇</button>
+    <button id="btnKb" class="mobile" title="Keyboard">⌨</button>
+    <button id="btnFs" title="Fullscreen (F11)">⛶</button>
+    <button id="btnBye" class="danger" title="Disconnect">✕</button>
+  </div>
+</div>
+<input id="mobileKb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false">
+<div id="toast"></div>
+<script src="viewer.js"></script>
+</body></html>

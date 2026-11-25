@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>LocalDesk</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+<link rel="stylesheet" href="ui.css">
+</head><body>
+<header class="titlebar">
+  <div class="brand"><span class="logo"></span>LocalDesk</div>
+  <div class="tb-right"><button class="ghost sm" id="refresh" title="Refresh">↻ Refresh</button></div>
+</header>
+
+<main>
+  <section class="this-pc card">
+    <div class="row between">
+      <div>
+        <div class="eyebrow">This PC</div>
+        <div class="h1" id="machine">…</div>
+        <div class="pill" id="hostPill"><span class="dot"></span><span id="hostStatus">Starting</span></div>
+      </div>
+      <label class="switch big" title="Allow other devices to control this PC">
+        <input type="checkbox" id="hosting"><span class="track"></span>
+        <span class="switch-label">Allow remote control</span>
+      </label>
+    </div>
+
+    <div class="grid2 details" id="details">
+      <div class="field">
+        <div class="label">Address</div>
+        <div class="value mono" id="addr">-</div>
+        <button class="ghost sm" data-copy="addr">Copy</button>
+      </div>
+      <div class="field">
+        <div class="label">Password <span class="hint" id="pwHint"></span></div>
+        <div class="value mono" id="pw">••••••••</div>
+        <button class="ghost sm" id="pwShow">Show</button>
+        <button class="ghost sm" id="pwCopy">Copy</button>
+        <button class="ghost sm" id="pwNew" title="Generate a new password">New</button>
+      </div>
+    </div>
+
+    <div id="sessions"></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>Your devices</h2><span class="muted" id="tsLine"></span></div>
+    <div class="devices" id="devices"></div>
+  </section>
+
+  <section id="setupSection">
+    <div class="section-head"><h2>Setup</h2><span class="muted" id="setupLine"></span></div>
+    <div class="card list" id="setup"></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>Settings</h2></div>
+    <div class="card list">
+      <div class="item">
+        <div><div class="t">Default quality</div><div class="d">Viewers can change it per session from the toolbar.</div></div>
+        <select id="quality">
+          <option value="sharp">Sharp text (30 fps, best for code)</option>
+          <option value="balanced">Balanced (60 fps)</option>
+          <option value="low">Low bandwidth (mobile data)</option>
+        </select>
+      </div>
+      <div class="item">
+        <div><div class="t">Screen to share</div><div class="d">Switches live for anyone connected.</div></div>
+        <select id="display"></select>
+      </div>
+      <div class="item">
+        <div><div class="t">Stream sound</div><div class="d">Send this PC's audio to the viewer.</div></div>
+        <label class="switch"><input type="checkbox" id="audio"><span class="track"></span></label>
+      </div>
+      <div class="item">
+        <div><div class="t">Trust my Tailscale devices</div><div class="d">Devices signed in to your Tailscale account connect without a password.</div></div>
+        <label class="switch"><input type="checkbox" id="trustTailnet"><span class="track"></span></label>
+      </div>
+      <div class="item">
+        <div><div class="t">Also allow local network</div><div class="d">Listen on your Wi-Fi too. Devices on it always need the password.</div></div>
+        <label class="switch"><input type="checkbox" id="lanAccess"><span class="track"></span></label>
+      </div>
+      <div class="item">
+        <div><div class="t">Port</div><div class="d">Must match on both PCs.</div></div>
+        <input type="number" id="port" min="1024" max="65535">
+      </div>
+    </div>
+    <div class="foot muted" id="foot"></div>
+  </section>
+</main>
+<div id="toast"></div>
+<script src="ui.js"></script>
+</body></html>

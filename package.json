@@ -1,0 +1,64 @@
+{
+  "name": "localdesk",
+  "version": "0.1.0",
+  "description": "Remote desktop for your own PCs over Tailscale",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64",
+    "selftest": "LOCALDESK_SELFTEST=1 electron ."
+  },
+  "author": "Nathan Hor",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "koffi": "^3.3.8",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "productName": "LocalDesk",
+  "build": {
+    "appId": "com.fovea.localdesk",
+    "productName": "LocalDesk",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "build/*.png",
+      "package.json",
+      "!src/**/*.map",
+      "!node_modules/@koromix/koffi-linux-*/**",
+      "!node_modules/@koromix/koffi-darwin-*/**"
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "executableName": "LocalDesk"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "LocalDesk",
+      "deleteAppDataOnUninstall": false
+    },
+    "extraMetadata": {
+      "main": "src/main.js"
+    }
+  }
+}
