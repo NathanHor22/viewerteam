@@ -10,6 +10,7 @@ const PRESETS = {
   low:      { maxBitrate: 2_500_000,  fps: 30,  scale: 1.5, degradation: 'maintain-framerate',  hint: 'motion' },
 };
 const STEPS = [240, 165, 144, 120, 90, 75, 60, 45, 30];
+const SHRINK = [1, 1.25, 1.5, 2]; // last resort: a smaller picture
 const MAX_FPS = 240;
 
 const peers = new Map(); // id -> peer
@@ -19,7 +20,9 @@ const preset = (p) => (Object.hasOwn(PRESETS, p.quality) ? PRESETS[p.quality] : 
 
 // Match the monitor's refresh rate. Capturing faster than the screens involved can
 // show looks better on paper, but backs up the viewer and causes visible stalls.
-const targetFps = (hz) => Math.min(MAX_FPS, Math.max(30, Math.round(hz || 60)));
+// Small CPUs spend too much on capture itself, so they stop at 60.
+const WEAK = (navigator.hardwareConcurrency || 8) <= 4;
+const targetFps = (hz) => Math.min(WEAK ? 60 : MAX_FPS, Math.max(30, Math.round(hz || 60)));
 const wantFps = (peer) => Math.min(preset(peer).fps, captureFps, peer.hz);
 
 async function getStream() {
@@ -62,10 +65,11 @@ function stopStreamIfIdle() {
   }
 }
 
-function preferH264(transceiver) {
+function preferCodec(transceiver, noHw) {
   const caps = RTCRtpSender.getCapabilities('video');
   if (!caps || !transceiver.setCodecPreferences) return;
   const rank = (c) => {
+    if (noHw && c.mimeType === 'video/VP8') return -1; // always encoded in software
     if (c.mimeType === 'video/H264') return /packetization-mode=1/.test(c.sdpFmtpLine || '') ? 0 : 1;
     if (c.mimeType === 'video/VP9') return 2;
     if (c.mimeType === 'video/VP8') return 3;
@@ -86,7 +90,8 @@ async function applyQuality(peer) {
   const params = peer.sender.getParameters();
   if (!params.encodings || !params.encodings.length) return;
   Object.assign(params.encodings[0], {
-    maxBitrate: p.maxBitrate, maxFramerate: Math.min(wantFps(peer), peer.cap), scaleResolutionDownBy: p.scale,
+    maxBitrate: peer.soft ? Math.min(p.maxBitrate, 8_000_000) : p.maxBitrate,
+    maxFramerate: Math.min(wantFps(peer), peer.cap), scaleResolutionDownBy: p.scale * SHRINK[peer.shrink],
     priority: 'high', networkPriority: 'high',
   });
   params.degradationPreference = p.degradation;
@@ -121,19 +126,30 @@ async function build(peer) {
   closePc(peer);
   const ms = takeTracks(peer, s);
   const epoch = ++peer.epoch;
+  peer.builtAt = performance.now();
+  peer.stuck = 0;
   const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' }); // Tailscale handles reachability
   peer.pc = pc;
   peer.last = null;
   const tv = pc.addTransceiver(ms.getVideoTracks()[0], { direction: 'sendonly', streams: [ms] });
-  preferH264(tv);
+  preferCodec(tv, peer.noHw);
   peer.sender = tv.sender;
   peer.audio = null;
   for (const a of ms.getAudioTracks()) peer.audio = pc.addTransceiver(a, { direction: 'sendonly', streams: [ms] }).sender;
 
+  // Only the newest pointer position matters: on a busy PC a queue of old ones
+  // is what makes control lag behind.
   const dc = pc.createDataChannel('moves', { ordered: false, maxRetransmits: 0 });
+  let move = null, at = '';
   dc.onmessage = (e) => {
     if (typeof e.data !== 'string' || e.data.length > 200) return;
-    try { const m = JSON.parse(e.data); if (m && m.t === 'move') bridge.input(peer.id, m); } catch { /* ignore */ }
+    try {
+      const m = JSON.parse(e.data);
+      if (!m || m.t !== 'move' || (move && m.s <= move.s)) return;
+      if (at !== (at = `${m.x},${m.y}`)) peer.moves++;
+      if (!move) setTimeout(() => { const last = move; move = null; bridge.input(peer.id, last); }, 4);
+      move = m;
+    } catch { /* ignore */ }
   };
   pc.onicecandidate = (e) => { if (e.candidate) bridge.signal(peer.id, { t: 'ice', e: epoch, c: e.candidate.toJSON() }); };
   pc.onconnectionstatechange = () => onState(peer, pc);
@@ -142,7 +158,7 @@ async function build(peer) {
 
 async function offer(peer, pc, fresh) {
   clearTimeout(peer.timer);
-  peer.timer = setTimeout(() => recover(peer, pc), 9000); // answer or packets got lost
+  peer.timer = setTimeout(() => recover(peer, pc), Math.min(24000, 9000 + 5000 * peer.tries)); // answer or packets got lost; a slow PC gets longer each time
   await pc.setLocalDescription(await pc.createOffer({ iceRestart: !fresh }));
   if (peer.pc === pc) bridge.signal(peer.id, { t: 'offer', e: peer.epoch, fresh, sdp: pc.localDescription.sdp });
 }
@@ -171,7 +187,7 @@ function recover(peer, pc) {
 
 async function join({ id, quality, v2, hz }) {
   if (peers.has(id)) return;
-  const peer = { id, quality, v2, hz: hz || MAX_FPS, behind: false, pc: null, sender: null, audio: null, tracks: [], epoch: 0, builds: 0, tries: 0, cap: MAX_FPS, bad: 0, good: 0, last: null, timer: null };
+  const peer = { id, quality, v2, hz: hz || MAX_FPS, behind: false, pc: null, sender: null, audio: null, tracks: [], epoch: 0, builds: 0, tries: 0, cap: WEAK ? 30 : MAX_FPS, shrink: 0, soft: false, need: 8, bad: 0, good: 0, stuck: 0, dead: 0, moves: 0, probing: false, noHw: false, jammedAt: -1e9, builtAt: 0, last: null, timer: null };
   peers.set(id, peer);
   try { await build(peer); } catch (e) {
     console.warn('join', e);
@@ -194,6 +210,9 @@ async function onSignal({ id, msg }) {
   const peer = peers.get(id);
   if (!peer) return;
   if (msg.t === 'renegotiate') {
+    // Both ends may notice the same drop. Starting over mid-attempt only makes a
+    // slow PC slower, so let a young attempt finish.
+    if (peer.pc && peer.pc.connectionState === 'connecting' && performance.now() - peer.builtAt < 6000) return;
     if (msg.fresh || !peer.pc || peer.pc.connectionState !== 'connected') await build(peer);
     return;
   }
@@ -201,7 +220,7 @@ async function onSignal({ id, msg }) {
   if (msg.t === 'quality') {
     if (!Object.hasOwn(PRESETS, msg.quality)) return;
     peer.quality = msg.quality;
-    peer.cap = MAX_FPS;
+    Object.assign(peer, { cap: MAX_FPS, shrink: 0, need: 8 });
     if (peer.sender) await applyQuality(peer);
     return;
   }
@@ -238,20 +257,91 @@ function govern(peer, o, remote) {
   const now = Math.min(want, peer.cap);
   const frames = peer.last ? o.framesEncoded - peer.last.frames : 0;
   const enc = frames > 0 ? (o.totalEncodeTime - peer.last.enc) / frames : 0;
-  // Hardware encoders pipeline several frames, so only count clear overload.
-  const overloaded = o.qualityLimitationReason === 'cpu' || enc > Math.max(0.02, 4 / now);
+  const soft = /openh264|libvpx|libaom/i.test(o.encoderImplementation || '');
+  if (soft !== peer.soft) { peer.soft = soft; if (soft) peer.cap = Math.min(peer.cap, 30); applyQuality(peer); }
+  // Hardware encoders pipeline several frames, so only count clear overload. A
+  // software one must leave room for everything else running on the PC.
+  const slow = enc > (soft ? 0.5 / now : Math.max(0.02, 4 / now)) || o.qualityLimitationReason === 'cpu';
   const lossy = remote && remote.fractionLost > 0.05;
   const behind = peer.behind; // the viewer can't decode what it receives
   peer.behind = false;
-  if (overloaded || lossy || behind) { peer.bad++; peer.good = 0; } else { peer.good++; peer.bad = 0; }
+  if (slow || lossy || behind) { peer.bad++; peer.good = 0; } else { peer.good++; peer.bad = 0; }
   if (peer.bad >= 2) {
-    const next = STEPS.find((s) => s < now);
     peer.bad = 0;
-    if (next) { peer.cap = next; applyQuality(peer); }
-  } else if (peer.good >= 8 && peer.cap < want) {
-    peer.good = 0;
-    peer.cap = [...STEPS].reverse().find((s) => s > peer.cap) || MAX_FPS;
+    peer.need = Math.min(64, peer.need * 2); // don't keep retrying what just failed
+    const next = STEPS.find((s) => s < now);
+    if (next) peer.cap = next;
+    else if ((slow || behind) && peer.shrink < SHRINK.length - 1) peer.shrink++;
+    else return;
     applyQuality(peer);
+  } else if (peer.good >= peer.need && (peer.shrink || peer.cap < want)) {
+    peer.good = 0;
+    if (peer.shrink) peer.shrink--;
+    else if (soft && peer.cap >= 60) return;
+    else peer.cap = [...STEPS].reverse().find((s) => s > peer.cap) || MAX_FPS;
+    applyQuality(peer);
+  }
+}
+
+// Counts frames the source really delivers, independent of any encoder.
+async function probeSource(ms) {
+  if (!stream) return 0;
+  const track = stream.getVideoTracks()[0].clone();
+  const reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 2 }).readable.getReader();
+  const timer = setTimeout(() => { track.stop(); reader.cancel().catch(() => {}); }, ms);
+  let n = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      value.close();
+      if (++n >= 8) break;
+    }
+  } catch { /* ended */ }
+  clearTimeout(timer);
+  track.stop();
+  reader.cancel().catch(() => {});
+  return n;
+}
+
+// Connected, yet the picture is frozen. Either the encoder jammed (frames arrive,
+// none leave) or capture died (the pointer moves, nothing arrives). A still screen
+// is neither.
+let lastRestart = -1e9, lastReset = -1e9;
+async function watchPicture(peer, o) {
+  const pc = peer.pc, made = peer.last ? o.framesEncoded - peer.last.frames : 1;
+  const moving = peer.moves > 10;
+  peer.moves = 0;
+  if (made > 0) { peer.stuck = 0; peer.dead = 0; return; }
+  if (peer.probing) return;
+  peer.probing = true;
+  try {
+    const fed = await probeSource(1200);
+    if (peer.pc !== pc || pc.connectionState !== 'connected') return;
+    peer.stuck = fed >= 8 ? peer.stuck + 1 : 0;
+    peer.dead = fed === 0 && moving ? peer.dead + 1 : 0;
+  } finally { peer.probing = false; }
+  const now = performance.now();
+  if (peer.stuck >= 2) {
+    // A jam that comes straight back means this hardware encoder can't be relied
+    // on: use the software one for the rest of the session.
+    peer.noHw = peer.noHw || now - peer.jammedAt < 60000;
+    peer.jammedAt = now;
+    peer.stuck = 0;
+    console.warn(`encoder jammed, restarting${peer.noHw ? ' in software' : ''}`);
+    await build(peer);
+  } else if (peer.dead >= 3 && now - lastRestart < 60000) {
+    // A fresh capture didn't help either: the graphics process itself is hung.
+    peer.dead = 0;
+    if (now - lastReset < 60000) return;
+    lastReset = now;
+    console.warn('graphics hung, restarting it');
+    bridge.resetGpu();
+  } else if (peer.dead >= 3) {
+    peer.dead = 0;
+    lastRestart = now;
+    console.warn('capture stopped, restarting');
+    await restartSource();
   }
 }
 
@@ -271,7 +361,7 @@ setInterval(async () => {
       if (!o) continue;
       const codec = o.codecId ? stats.get(o.codecId) : null;
       const kbps = peer.last ? ((o.bytesSent - peer.last.bytes) * 8) / (o.timestamp - peer.last.t) : 0;
-      if (peer.pc && peer.pc.connectionState === 'connected') govern(peer, o, remote);
+      if (peer.pc && peer.pc.connectionState === 'connected') { govern(peer, o, remote); watchPicture(peer, o).catch((e) => console.warn('watch', e)); }
       peer.last = { t: o.timestamp, bytes: o.bytesSent, frames: o.framesEncoded || 0, enc: o.totalEncodeTime || 0 };
       out.push({
         id,

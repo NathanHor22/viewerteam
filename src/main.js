@@ -12,10 +12,12 @@ const tailscale = require('./tailscale');
 const setup = require('./setup');
 const { HostServer } = require('./host/server');
 const { ViewerClient } = require('./viewer-client');
+const boost = require('./host/boost');
+const log = require('./log');
 
 // Real interface IPs in WebRTC candidates, so peers can reach each other over
 // Tailscale. src/ice.js strips every address except the session's own.
-app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion,MediaRouter,OptimizationHints,AutofillServerCommunication');
+app.commandLine.appendSwitch('disable-features', 'UseEcoQoSForBackgroundProcess,WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion,MediaRouter,OptimizationHints,AutofillServerCommunication');
 // The app's pages are all local: no DNS lookups, proxy discovery or background traffic.
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
 for (const s of ['no-proxy-server', 'disable-background-networking', 'disable-component-update', 'disable-domain-reliability', 'no-pings', 'disable-background-timer-throttling', 'disable-renderer-backgrounding']) app.commandLine.appendSwitch(s);
@@ -138,7 +140,9 @@ function createCaptureWindow() {
   captureWin.loadFile(path.join(__dirname, 'host', 'capture.html'));
   const win = captureWin;
   // Viewers stay connected; they're re-joined as soon as the new window is ready.
-  win.webContents.on('render-process-gone', () => {
+  win.webContents.on('console-message', (e) => { if (e.level === 'warning' || e.level === 'error') log(`capture: ${e.message.slice(0, 200)}`); });
+  win.webContents.on('render-process-gone', (_e, d) => {
+    log(`capture process gone: ${d.reason}`);
     if (captureWin === win) captureWin = null;
     state.stats = [];
     if (!win.isDestroyed()) win.destroy();
@@ -207,9 +211,14 @@ function updateTray() {
 
 // ---------------------------------------------------------------- hosting
 
-let reconcileBusy = false, misses = 0;
-async function reconcileHost() {
+let reconcileBusy = false, misses = 0, checkedAt = 0;
+const hasAddr = (ip) => Object.values(os.networkInterfaces()).flat().some((i) => i.address === ip);
+async function reconcileHost(timer) {
   if (reconcileBusy) return;
+  // Asking Tailscale starts a process, which is slow on a small PC. While our
+  // address is still there, once in a while is enough.
+  if (timer === true && host.listening && state.hostStatus === 'listening' && Date.now() - checkedAt < 30000 && (host.bound.addr === '0.0.0.0' || hasAddr(host.bound.addr))) return;
+  checkedAt = Date.now();
   reconcileBusy = true;
   try {
     const s = settings.get();
@@ -224,7 +233,8 @@ async function reconcileHost() {
     const addr = (DEV && process.env.LOCALDESK_BIND) || (s.lanAccess ? '0.0.0.0' : ts.self && ts.running ? ts.self.ip : null);
     if (!addr) {
       // One slow answer from Tailscale must not cut off a live session.
-      if (host.listening && ++misses < 6) return;
+      if (host.listening && (!ts.ok || ++misses < 6)) { if (ts.ok) checkedAt = 0; return; }
+      if (host.listening) log('host stopped: Tailscale is not running');
       if (host.listening) await host.stop(1012, 'waiting for tailscale');
       state.hostStatus = 'waiting';
       return;
@@ -262,7 +272,7 @@ function displayChanged() {
 
 function probe(ip, port) {
   return new Promise((resolve) => {
-    const req = http.get({ host: ip, port, path: '/api/info', timeout: 1500 }, (res) => {
+    const req = http.get({ host: ip, port, path: '/api/info', timeout: 5000 }, (res) => {
       let body = '';
       res.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
       res.on('end', () => { try { resolve(JSON.parse(body).app === 'localdesk'); } catch { resolve(false); } });
@@ -272,12 +282,22 @@ function probe(ip, port) {
   });
 }
 
+// A busy PC may miss a check; only call it gone after three in a row.
+const probeMisses = new Map();
+async function answers(ip, port) {
+  if (await probe(ip, port)) { probeMisses.set(ip, 0); return true; }
+  const n = (probeMisses.get(ip) ?? 3) + 1;
+  probeMisses.set(ip, n);
+  return n < 3;
+}
+
 async function refreshPeers() {
   const ts = await tailscale.status(true);
+  if (!ts.ok && state.tailscale) return; // no answer: keep the list we have
   state.tailscale = ts;
   const port = settings.get().port;
   state.peers = await Promise.all(ts.peers.map(async (p) => ({
-    ...p, localdesk: p.online ? await probe(p.ip, port) : false,
+    ...p, localdesk: p.online ? await answers(p.ip, port) : false,
   })));
   pushState();
 }
@@ -347,6 +367,7 @@ function wireIpc() {
   capOn('capture:signal', ({ id, msg }) => host.sendTo(id, msg));
   capOn('capture:input', ({ id, msg }) => host.applyInput(id, msg));
   capOn('capture:stats', (s) => { state.stats = s; if (mainWin && mainWin.isVisible()) pushState(); });
+  capOn('capture:reset-gpu', () => { for (const m of app.getAppMetrics()) if (m.type === 'GPU') { try { process.kill(m.pid); } catch { /* already gone */ } } });
   capOn('capture:ready', () => { for (const v of host.list()) toCapture('join', { id: v.id, quality: v.quality, v2: v.v2, hz: v.hz }); });
 
   ui('ui:state', () => publicState());
@@ -381,6 +402,10 @@ function wireIpc() {
 
 // -------------------------------------------------------------------- app
 
+app.on('child-process-gone', (_e, d) => {
+  log(`${d.type} process gone: ${d.reason}`);
+  if (d.type === 'GPU' && !quitting) setTimeout(() => { if (captureWin && !captureWin.isDestroyed()) captureWin.webContents.forcefullyCrashRenderer(); }, 1500);
+});
 app.on('second-instance', showMain);
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', (e) => e.preventDefault()); // keep running in the tray
@@ -389,12 +414,15 @@ app.whenReady().then(async () => {
   settings.load();
   lockSession(session.defaultSession);
   host = new HostServer({ settings: settings.get, version: app.getVersion() });
-  host.on('change', () => { keepAwake(); wantCapture(); pushState(); });
+  host.on('change', () => { keepAwake(); wantCapture(); boost(host.list().length > 0); pushState(); });
   host.on('join', (v) => {
+    log(`viewer ${v.id} joined`);
     toCapture('join', { id: v.id, quality: v.quality, v2: v.v2, hz: v.hz });
     if (Notification.isSupported()) new Notification({ title: 'viewerteam', body: `${v.name} is now controlling this PC`, silent: true }).show();
   });
-  host.on('leave', (v) => { toCapture('leave', v); state.stats = state.stats.filter((s) => s.id !== v.id); });
+  host.on('drop', (id, code) => log(`viewer ${id} link lost (${code})`));
+  host.on('resume', (id) => log(`viewer ${id} resumed`));
+  host.on('leave', (v) => { log(`viewer ${v.id} left`); toCapture('leave', v); state.stats = state.stats.filter((s) => s.id !== v.id); });
   host.on('signal', (d) => { toCapture('signal', d); });
 
   wireIpc();
@@ -411,10 +439,12 @@ app.whenReady().then(async () => {
   }
 
   await refreshAll();
-  setInterval(reconcileHost, 5000);   // picks up Tailscale coming online after boot
+  setInterval(() => reconcileHost(true), 5000);   // picks up Tailscale coming online after boot
   setInterval(() => { if (mainWin && mainWin.isVisible()) refreshPeers().catch(() => {}); }, 10000);
   powerMonitor.on('resume', () => { reconcileHost(); displayChanged(); });
   powerMonitor.on('unlock-screen', displayChanged);
+  powerMonitor.on('lock-screen', () => { log('screen locked'); for (const v of host.list()) host.sendTo(v.id, { t: 'notice', text: 'The other PC locked its screen. Unlock it there to regain control.' }); });
+  powerMonitor.on('suspend', () => log('PC going to sleep'));
   screen.on('display-added', pushState);
   screen.on('display-removed', displayChanged);
   screen.on('display-metrics-changed', (_e, _d, what) => { if (what.some((w) => w !== 'workArea')) displayChanged(); });

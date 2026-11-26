@@ -8,7 +8,7 @@ Install it on both PCs and either one can control the other.
 - **Clipboard:** syncs automatically both ways when you switch in and out of the viewer window
 - **Audio:** optional system sound streaming
 - **Security:** listens only on your Tailscale IP, and media uses only that address. Devices on your Tailscale account get in without a password; anything else needs one. Other websites can't reach it, wrong passwords lock out, and saved passwords are encrypted
-- **Recovery:** short drops resume the same session; a crashed capture or viewer process restarts itself
+- **Recovery:** short drops resume the same session (held for 45 s); a jammed encoder, hung graphics process or crashed capture process restarts itself; weak PCs get a lower frame rate, then a smaller picture. Drops are noted in `%APPDATA%/LocalDesk/connection.log` (no names, addresses or content)
 - **Lives in the tray:** starts with Windows, shows a red dot and a notification when someone's connected, one click to disconnect them
 
 ## Setup (once per PC)

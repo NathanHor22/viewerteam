@@ -29,7 +29,7 @@
       this.close();
       const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       this.ws = ws;
-      const slow = setTimeout(() => { if (ws.readyState === 0) ws.close(); }, 6000);
+      const slow = setTimeout(() => { if (ws.readyState === 0) ws.close(); }, 10000);
       ws.onopen = () => { if (this.ws === ws) { this.seen = Date.now(); onOpen(); } };
       ws.onmessage = (e) => { if (this.ws !== ws) return; this.seen = Date.now(); try { onMessage(JSON.parse(e.data)); } catch {} };
       ws.onclose = (e) => { clearTimeout(slow); if (this.ws === ws) { this.ws = null; onClose(e.code); } };
@@ -41,7 +41,7 @@
   // Browsers can't ping: ask for a pong, and give up on a socket that went quiet.
   else setInterval(() => {
     if (!socketUp || hostV < 2) return;
-    if (Date.now() - net.seen > 13000) { net.close(4004); onClose(1006); } else net.send({ t: 'ping' });
+    if (Date.now() - net.seen > 18000) { net.close(4004); onClose(1006); } else net.send({ t: 'ping' });
   }, 4000);
 
   const send = (o) => net.send(o);
@@ -93,7 +93,7 @@
       if (code === 4001) askPassword(password ? 'Wrong password.' : ''); else setStatus(final[code]);
       return;
     }
-    // Newer hosts keep the session for 20 s, so the picture carries on meanwhile.
+    // Newer hosts keep the session for a while, so the picture carries on meanwhile.
     if (hostV < 2) dropPeer();
     if (mediaUp()) toast('Connection interrupted, reconnecting…'); else setStatus('Reconnecting…');
     const wait = Math.min(4000, 250 * 1.6 ** retry) * (0.8 + Math.random() * 0.4);
@@ -233,7 +233,7 @@
     bar.classList.toggle('tuck', e.clientY > 70 && connected);
     pendingMove = norm(e.clientX, e.clientY);
     const now = performance.now();
-    if (now - lastMove >= 4) { lastMove = now; sendMove(pendingMove); pendingMove = null; }
+    if (now - lastMove >= 8) { lastMove = now; sendMove(pendingMove); pendingMove = null; }
   });
   setInterval(() => { if (pendingMove) { sendMove(pendingMove); pendingMove = null; } }, 8);
   video.addEventListener('mousedown', (e) => { e.preventDefault(); video.focus(); pendingMove = null; send({ t: 'down', b: e.button, s: ++seq, ...norm(e.clientX, e.clientY) }); });

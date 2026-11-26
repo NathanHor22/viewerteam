@@ -28,8 +28,8 @@ const HEADERS = {
   'cache-control': 'no-store',
 };
 const APP_ORIGIN = 'localdesk://app';
-const GRACE_MS = 20000;       // a dropped viewer may resume its session this long
-const PING_MS = 4000, DEAD_MS = 13000;
+const GRACE_MS = 45000;       // a dropped viewer may resume its session this long
+const PING_MS = 4000, DEAD_MS = 18000;
 const MAX_VIEWERS = 8, MAX_PENDING = 16, MAX_CLIP = 500000;
 const FAILS_ALLOWED = 5, LOCK_MS = 60000;
 
@@ -93,6 +93,7 @@ class HostServer extends EventEmitter {
     this.server = server;
     this.wss = wss;
     this.bound = { addr, port };
+    this.beat = Date.now();
     this.heart = setInterval(() => this.heartbeat(), PING_MS);
     this.emit('change');
   }
@@ -184,7 +185,10 @@ class HostServer extends EventEmitter {
         if (m.t !== 'hello' || greeted) return;
         greeted = true;
         clearTimeout(hello);
-        const auth = await this.authorize(ip, local, typeof m.password === 'string' ? m.password : '');
+        // A live session's secret token already proves who this is, so a slow
+        // Tailscale answer can't hold up a reconnect.
+        const back = this.resumable(ip, local, m);
+        const auth = back ? { how: back.how } : await this.authorize(ip, local, typeof m.password === 'string' ? m.password : '');
         if (!auth.how) { setTimeout(() => ws.close(auth.code, auth.reason), 800); return; }
         if (ws.readyState !== 1) return;
         id = this.admit(ws, ip, local, auth.how, m);
@@ -200,9 +204,15 @@ class HostServer extends EventEmitter {
       if (!v || v.ws !== ws) return; // already replaced by a resumed socket
       this.input.releaseAll(id);
       if (!v.v2 || [1000, 1001, 4002, 1012].includes(code)) { this.drop(id); return; }
+      this.emit('drop', id, code);
       v.grace = setTimeout(() => this.drop(id), GRACE_MS);
       this.emit('change');
     });
+  }
+
+  resumable(ip, local, m) {
+    if (typeof m.resume !== 'string' || !m.resume) return null;
+    return [...this.viewers.values()].find((v) => v.ip === ip && v.local === local && safeEqual(m.resume, v.token)) || null;
   }
 
   admit(ws, ip, local, how, m) {
@@ -216,6 +226,7 @@ class HostServer extends EventEmitter {
         this.input.releaseAll(id);
         old.terminate();
         ws.send(JSON.stringify({ t: 'welcome', id, v: 2, name: os.hostname(), token: v.token, resumed: true, clip }));
+        this.emit('resume', id);
         this.emit('change');
         return id;
       }
@@ -283,7 +294,11 @@ class HostServer extends EventEmitter {
 
   heartbeat() {
     const now = Date.now();
+    // If this PC itself froze or slept, answers may be waiting unread: ask again first.
+    const stalled = now - this.beat > PING_MS * 2;
+    this.beat = now;
     for (const v of this.viewers.values()) {
+      if (stalled) v.ws.seen = now;
       if (v.grace || v.ws.readyState !== 1) continue;
       if (now - v.ws.seen > DEAD_MS) v.ws.terminate();
       else v.ws.ping();

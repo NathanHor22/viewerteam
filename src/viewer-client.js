@@ -14,7 +14,7 @@ class ViewerClient {
     this.close();
     const gen = ++this.gen;
     const ws = new WebSocket(`ws://${this.ip}:${this.port}/ws`, {
-      origin: 'localdesk://app', handshakeTimeout: 5000, perMessageDeflate: false,
+      origin: 'localdesk://app', handshakeTimeout: 10000, perMessageDeflate: false,
       maxPayload: 4 << 20, followRedirects: false,
     });
     this.ws = ws;
@@ -31,8 +31,12 @@ class ViewerClient {
       seen();
       this.local = cleanIp(ws._socket.localAddress);
       ws._socket.setNoDelay(true);
+      let beat = Date.now();
       ws.timer = setInterval(() => {
-        if (Date.now() - ws.seen > 13000) ws.terminate();
+        const now = Date.now();
+        if (now - beat > 8000) ws.seen = now; // this PC froze, not the link
+        beat = now;
+        if (now - ws.seen > 18000) ws.terminate();
         else if (ws.readyState === 1) ws.ping();
       }, 4000);
       this.emit('open');

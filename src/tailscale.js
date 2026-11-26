@@ -15,7 +15,7 @@ let cache = { at: 0, value: null };
 let good = { at: 0, value: null }; // last answer from a running Tailscale
 let inflight = null;
 
-function run(args, timeout = 5000) {
+function run(args, timeout = 12000) {
   return new Promise((resolve) => {
     execFile(binary(), args, { timeout, windowsHide: true, maxBuffer: 16 << 20 }, (err, stdout) => {
       resolve(err ? { err, stdout: '' } : { err: null, stdout });

@@ -107,16 +107,20 @@ app.whenReady().then(async () => {
     await win('/viewer/viewer.html').webContents.executeJavaScript(`localStorage.setItem('ld-quality','smooth')`);
     check('connects', !!(await recovers(15000)));
     // this machine's screen is 75 Hz; lift the cap to exercise 240
-    await cap.executeJavaScript('for (const p of peers.values()) { p.hz = 240; applyQuality(p); } 1');
+    await win('capture.html').webContents.executeJavaScript('for (const p of peers.values()) { p.hz = 240; applyQuality(p); } 1');
+    // a person is moving the mouse, as the hang detector expects
+    const mover = setInterval(() => { const w = win('capture.html'); if (w) w.webContents.executeJavaScript('for(const p of peers.values())p.moves+=20;1').catch(() => {}); }, 500);
     const rows = [];
     for (let i = 0; i < 12; i++) { await wait(2000); rows.push(await win('/ui/index.html').webContents.executeJavaScript('ld.state().then(s=>s.host.stats[0])')); }
     const fps = rows.slice(3).map((r) => r && r.fps).filter(Boolean);
     const rx = await win('/viewer/viewer.html').webContents.executeJavaScript(`document.getElementById('stats').textContent`);
-    console.log('INFO  encoded fps samples', fps.join(','), '| viewer:', rx, '|', JSON.stringify(rows.at(-1)), '| made/s', Math.round(await cap.executeJavaScript('__made') / 27));
+    console.log('INFO  encoded fps samples', fps.join(','), '| viewer:', rx, '|', JSON.stringify(rows.at(-1)), '| made/s', Math.round(await win('capture.html').webContents.executeJavaScript('window.__made||0') / 27));
     const cands = seenSignals.join('\n').match(/candidate:[^"\\]*/g) || [];
     check('only the session address is advertised', cands.length > 0 && cands.every((c) => c.split(' ')[4] === '127.0.0.1'), `(${cands.length} candidates)`);
 
     console.log('--- recovery');
+    check('picture is live after heavy load', !!(await recovers(45000)));
+    await wait(500);
     const only = () => [...host.viewers.values()][0];
     const id0 = only() && [...host.viewers.keys()][0];
     let f0 = await frames();
@@ -133,7 +137,16 @@ app.whenReady().then(async () => {
     ms = await recovers(40000);
     for (let i = 0; i < 200 && ![...host.viewers.values()].every((v) => !v.grace && !v.ws._socket.isPaused()); i++) await wait(150);
     check('frozen link detected and resumed', [...host.viewers.values()].every((v) => !v.grace && !v.ws._socket.isPaused()) && !!(await recovers(10000)));
-    await cap.executeJavaScript(`for(const p of peers.values()) p.pc.close();1`); await wait(300);
+    // encoder jam: frames keep coming, nothing gets encoded (frozen counter + replaced track)
+    await win('capture.html').webContents.executeJavaScript(`window.__built=0;window.__b=build;build=(p)=>{window.__built++;return window.__b(p)};for(const p of peers.values()){const pc=p.pc,g=pc.getStats.bind(pc);let n;pc.getStats=async()=>{const s=await g(),m=new Map();s.forEach((v,k)=>{if(v.type==='outbound-rtp'&&v.kind==='video'){n??=v.framesEncoded;v={...v,framesEncoded:n}}m.set(k,v)});return m}}1`);
+    const jam = Date.now(); let jams = 0;
+    while (!jams && Date.now() - jam < 15000) { await wait(200); jams = await win('capture.html').webContents.executeJavaScript('__built'); }
+    check('jammed encoder is restarted', jams > 0, `after ${Date.now() - jam} ms`);
+    check('picture returns after a jam', !!(await recovers(15000)));
+    await win('capture.html').webContents.executeJavaScript('for(const p of peers.values()){p.noHw=true;__b(p)}1'); await wait(500);
+    check('software fallback works', !!(await recovers(15000)), await win('/viewer/viewer.html').webContents.executeJavaScript("document.getElementById('stats').textContent"));
+    await win('capture.html').webContents.executeJavaScript('for(const p of peers.values()){p.noHw=false;__b(p)}1'); await wait(500); await recovers(15000);
+    await win('capture.html').webContents.executeJavaScript(`for(const p of peers.values()) p.pc.close();1`); await wait(300);
     ms = await recovers(45000); check('media link killed', !!ms, `back in ${ms} ms`);
     win('capture.html').webContents.forcefullyCrashRenderer(); await wait(600);
     ms = await recovers(30000); check('capture process crash', !!ms, `back in ${ms} ms (real screen)`);
@@ -144,6 +157,13 @@ app.whenReady().then(async () => {
     await host.stop(1012, 'test'); await wait(500);
     ms = await recovers(30000); check('host service restart', !!ms, `back in ${ms} ms`);
 
+    const boosted = require('../src/host/boost').apply();
+    check('Windows power throttling is off', boosted >= 3, `(${boosted} processes)`);
+    check('host priority raised', os.getPriority() < 0);
+    { // the app itself freezes 20 s: nobody may be thrown out for it
+      const keep = only().ws; keep.seen = Date.now() - 60000; host.beat = Date.now() - 60000; host.heartbeat();
+      check('a frozen PC does not drop its viewer', keep.readyState === 1);
+    }
     const realStatus = tailscale.status;
     process.env.LOCALDESK_BIND = '';
     tailscale.status = async () => ({ ok: false, installed: true, running: false, self: null, peers: [] });
