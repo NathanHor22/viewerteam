@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('localdesk', {
   closeSocket: (code) => ipcRenderer.send('viewer:close-socket', code),
   onSocket: (fn) => ipcRenderer.on('viewer:socket', (_e, ev, d) => fn(ev, d)),
   close: () => ipcRenderer.send('viewer:close'),
+  setLive: (on) => ipcRenderer.send('viewer:live', on),
+  reload: () => ipcRenderer.send('viewer:reload'),
 });

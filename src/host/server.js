@@ -12,6 +12,7 @@ const { clipboard } = require('electron');
 const tailscale = require('../tailscale');
 const { pinSignal, cleanIp } = require('../ice');
 const { InputController } = require('./input');
+const admin = require('./admin');
 
 const VIEWER_DIR = path.join(__dirname, '..', 'viewer');
 const FILES = {
@@ -284,12 +285,22 @@ class HostServer extends EventEmitter {
   // overwrite a newer position.
   applyInput(id, m) {
     const v = this.viewers.get(id);
-    if (!v || v.ws.readyState !== 1 || !m) return;
+    // Input may also arrive over the media connection while the socket reconnects.
+    if (!v || !m) return;
     if (Number.isSafeInteger(m.s)) {
       if (m.s <= v.seq && m.t === 'move') return;
       v.seq = Math.max(v.seq, m.s);
     }
     this.input.handle(id, m);
+    if (m.t !== 'move' && m.t !== 'wheel') this.checkBlocked(id);
+  }
+
+  // Tell the viewer once in a while when Windows is ignoring its clicks and keys.
+  checkBlocked(id) {
+    const v = this.viewers.get(id), now = Date.now();
+    if (!v || now - (v.blockedAt || 0) < 10000 || !admin.blocked()) return;
+    v.blockedAt = now;
+    this.sendTo(id, { t: 'notice', admin: true, text: 'This window runs as administrator, so Windows ignores remote clicks and keys in it. On that PC, turn on “Control admin windows” in viewerteam Setup.' });
   }
 
   heartbeat() {

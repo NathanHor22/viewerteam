@@ -90,6 +90,8 @@ const SETUP = [
     action: (st) => (!st.installed ? ['Download', () => window.ld.open('https://tailscale.com/download/windows')] : ['Sign in', () => window.ld.setup('tailscale-login')]) },
   { key: 'autostart', title: 'Start with Windows', desc: 'Runs quietly in the tray after every reboot.',
     action: () => ['Turn on', () => window.ld.setup('autostart', { enabled: true })] },
+  { key: 'admin', title: 'Control admin windows', desc: 'Lets you click and type in Task Manager, installers, settings and other apps that run as administrator. viewerteam then starts with Windows with admin rights. Do this at the PC: it asks for permission once. Windows sign-in and permission (UAC) prompts still can’t be reached remotely.',
+    action: (st) => [st.task ? 'Restart as admin' : 'Turn on', () => window.ld.setup('admin', { enabled: true })], admin: true },
   { key: 'awake', title: 'Stay awake when plugged in', desc: 'No sleep or hibernate on AC power; laptops keep running with the lid closed. Battery behaviour is unchanged.',
     action: () => ['Apply', () => window.ld.setup('awake')], admin: true },
   { key: 'firewall', title: 'Firewall rule', desc: 'Allows viewerteam through Windows Firewall from Tailscale devices only.',
@@ -108,7 +110,7 @@ function renderSetup() {
     return `<div class="item"><div class="setup-row"><div class="check ${s.done ? 'done' : ''}">✓</div>
       <div><div class="t">${x.title}</div><div class="d">${x.desc}</div></div></div>
       ${s.done
-        ? (x.key === 'autostart' ? '<button class="ghost sm" data-setup-off="autostart">Turn off</button>' : '<span class="muted">Done</span>')
+        ? (x.key === 'autostart' || x.key === 'admin' ? `<button class="ghost sm" data-setup-off="${x.key}">Turn off</button>` : '<span class="muted">Done</span>')
         : `<button class="${i === items.findIndex((y) => !st[y.key].done) ? 'primary' : ''}" data-setup="${x.key}">${label}${x.admin ? ' 🛡' : ''}</button>`}
     </div>`;
   }).join('');

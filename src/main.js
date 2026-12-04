@@ -156,7 +156,13 @@ function toCapture(channel, data) {
 
 function openViewer(ip, name) {
   const existing = viewerWins.get(ip);
-  if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
+  if (existing && !existing.isDestroyed()) {
+    // Connecting again to a session that isn't working starts it over from scratch.
+    const conn = [...viewerConns.values()].find((c) => c.win === existing);
+    if (conn && !conn.live) { conn.client.close(1000); existing.webContents.reload(); }
+    existing.show(); existing.focus();
+    return;
+  }
   if (!net.isIP(ip)) return;
   const win = new BrowserWindow({
     width: 1400, height: 860, backgroundColor: '#000', title: `${name || ip} · viewerteam`,
@@ -175,7 +181,7 @@ function openViewer(ip, name) {
     savePassword: (pw) => { const p = settings.get().peerPasswords; if (p[ip] !== pw) settings.set('peerPasswords', { ...p, [ip]: pw }); },
     emit: (ev, d) => { if (!win.isDestroyed()) win.webContents.send('viewer:socket', ev, d); },
   });
-  viewerConns.set(wcId, { ip, client, win });
+  viewerConns.set(wcId, { ip, client, win, live: false });
   win.webContents.on('render-process-gone', () => { client.close(4004); if (!win.isDestroyed()) win.webContents.reload(); });
   win.on('closed', () => { client.close(1000); viewerConns.delete(wcId); viewerWins.delete(ip); });
   viewerWins.set(ip, win);
@@ -316,6 +322,7 @@ function publicState() {
   return {
     version: app.getVersion(),
     platform: process.platform,
+    elevated: require('./host/admin').isElevated(),
     machine: os.hostname(),
     settings: { ...s, peerPasswords: undefined },
     host: {
@@ -398,6 +405,8 @@ function wireIpc() {
   ipcMain.on('viewer:send', (e, msg) => viewer(e)?.client.send(msg));
   ipcMain.on('viewer:close-socket', (e, code) => viewer(e)?.client.close(code));
   ipcMain.on('viewer:close', (e) => viewer(e)?.win.close());
+  ipcMain.on('viewer:reload', (e) => { const c = viewer(e); if (c) { c.client.close(1000); c.live = false; c.win.webContents.reload(); } });
+  ipcMain.on('viewer:live', (e, on) => { const c = viewer(e); if (c) c.live = !!on; });
 }
 
 // -------------------------------------------------------------------- app
@@ -432,7 +441,7 @@ app.whenReady().then(async () => {
   if (KEEP_WARM || !startHidden) createMainWindow(!startHidden);
 
   // First run on Windows: start with Windows by default.
-  if (!DEV && setup.isWin && !settings.get().autostartAsked) {
+  if (!DEV && setup.isWin && !settings.get().autostartAsked && !(await setup.hasTask())) {
     app.setLoginItemSettings({ openAtLogin: true, args: ['--hidden'] });
     settings.get().autostartAsked = true;
     settings.save();

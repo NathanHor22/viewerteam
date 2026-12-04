@@ -18,6 +18,7 @@ Install it on both PCs and either one can control the other.
 3. Work through the **Setup** checklist in the app:
    - **Start with Windows:** on by default
    - **Stay awake when plugged in:** one admin prompt. Stops sleep and hibernate on AC power and keeps laptops running with the lid closed. Battery behaviour is unchanged.
+   - **Control admin windows:** one admin prompt. Needed to click and type in Task Manager, installers and other apps running as administrator; Windows ignores remote input to them otherwise. viewerteam then starts with Windows with admin rights.
    - **Firewall rule:** one admin prompt. Allows viewerteam in from Tailscale IPs only. If Windows shows its own firewall popup on first launch, you can cancel it.
 
 Your other PC shows up under **Your devices**. Click **Connect**.
@@ -27,6 +28,7 @@ From a phone or any other browser on your tailnet, open `http://<pc-name>:8765` 
 ## Viewer tips
 
 - Move the mouse to the top of the window to show the toolbar.
+- **⟳ Refresh** starts the connection over from scratch. It also happens by itself if the picture doesn't come back, and when you click **Connect** again on a session that isn't working.
 - **Quality:** *Smoothest* for up to 240 Hz, *Sharp text* for coding (60 fps, full resolution), *Balanced* for general use (up to 120 fps), *Low bandwidth* for mobile data.
 - Windows keeps some shortcuts for itself, such as Alt+Tab, Win+key and Ctrl+Alt+Del. Use the toolbar buttons or go fullscreen.
 

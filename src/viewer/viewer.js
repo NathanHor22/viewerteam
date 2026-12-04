@@ -10,7 +10,7 @@
   let quality = localStorage.getItem('ld-quality') || app?.quality || 'balanced';
   $('quality').value = quality;
 
-  let pc = null, dc = null, connected = false, retry = 0, closedByUser = false, ended = false;
+  let pc = null, dc = null, ic = null, refreshes = 0, connected = false, retry = 0, closedByUser = false, ended = false;
   let token = '', hostV = 1, clipOk = true, seq = 0, retryTimer = null, socketUp = false, epoch, badSince = 0;
   let pendingIce = [], chain = Promise.resolve();
   const MAX_CLIP = 500000;
@@ -44,15 +44,23 @@
     if (Date.now() - net.seen > 18000) { net.close(4004); onClose(1006); } else net.send({ t: 'ping' });
   }, 4000);
 
-  const send = (o) => net.send(o);
+  const INPUT = new Set(['down', 'up', 'wheel', 'kd', 'ku', 'combo', 'type']);
+  // Clicks and keys go over the media connection when it's up (it survives a stuck
+  // control socket), otherwise over the socket.
+  const send = (o) => {
+    if (INPUT.has(o.t) && ic && ic.readyState === 'open' && ic.bufferedAmount < 262144) { try { ic.send(JSON.stringify(o)); return; } catch {} }
+    net.send(o);
+  };
+  const canInput = () => connected || (!!ic && ic.readyState === 'open' && mediaUp());
   // Pointer moves go over an unreliable channel, so one lost packet never holds up the rest.
   function sendMove(p) {
-    if (!connected) return;
+    if (!canInput()) return;
     const m = { t: 'move', ...p, s: ++seq };
     if (dc && dc.readyState === 'open' && dc.bufferedAmount < 4096) { try { dc.send(JSON.stringify(m)); return; } catch {} }
     send(m);
   }
   const toast = (t) => { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('show'), 1800); };
+  const longToast = (t) => { toast(t); clearTimeout(toast.h); toast.h = setTimeout(() => $('toast').classList.remove('show'), 7000); };
   const setStatus = (t) => { $('statusText').textContent = t; $('status').classList.toggle('hidden', !t); };
 
   function connect() {
@@ -81,10 +89,10 @@
   }
   function dropPeer() {
     if (pc) { pc.onconnectionstatechange = null; pc.onicecandidate = null; pc.close(); }
-    pc = null; dc = null; pendingIce = [];
+    pc = null; dc = null; ic = null; pendingIce = [];
   }
   function onClose(code) {
-    socketUp = false; connected = false; dot.classList.remove('on');
+    socketUp = false; connected = false; dot.classList.remove('on'); app?.setLive?.(false);
     held.clear();
     if (closedByUser) return;
     const final = { 4001: '', 4002: 'Disconnected by the other PC. Click to reconnect.', 4003: 'Too many wrong passwords. Wait a minute, then click to try again.' };
@@ -104,7 +112,7 @@
   const retryNow = () => { if (retryTimer) { retry = 0; connect(); } };
   window.addEventListener('online', retryNow);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) retryNow(); });
-  $('status').addEventListener('click', () => { if (ended) { retry = 0; connect(); } });
+  $('status').addEventListener('click', () => { if (ended) { retry = 0; connect(); } else if (retry > 2 || badSince) refresh(); });
 
   function askPassword(err) {
     setStatus('');
@@ -147,7 +155,8 @@
     } else if (m.t === 'restart') {
       net.close(); onClose(1006);
     } else if (m.t === 'notice') {
-      if (!mediaUp()) setStatus(String(m.text)); else toast(String(m.text));
+      if (m.admin) longToast(String(m.text));
+      else if (!mediaUp()) setStatus(String(m.text)); else toast(String(m.text));
     } else if (m.t === 'clip') {
       if (!m.text) return;
       lastClip = m.text;
@@ -158,7 +167,7 @@
     }
   }
 
-  function live() { connected = true; badSince = 0; dot.classList.add('on'); setStatus(''); video.focus(); }
+  function live() { connected = true; badSince = 0; refreshes = 0; app?.setLive?.(true); dot.classList.add('on'); setStatus(''); video.focus(); }
 
   function startPeer(e) {
     dropPeer();
@@ -171,7 +180,7 @@
       video.srcObject = ev.streams[0];
       video.play().catch(() => {});
     };
-    p.ondatachannel = (ev) => { if (ev.channel.label === 'moves') dc = ev.channel; };
+    p.ondatachannel = (ev) => { if (ev.channel.label === 'moves') dc = ev.channel; else if (ev.channel.label === 'input') ic = ev.channel; };
     p.onconnectionstatechange = () => {
       if (p !== pc) return;
       if (p.connectionState === 'connected') { if (socketUp) live(); }
@@ -191,8 +200,18 @@
     const now = Date.now();
     if (!badSince) badSince = now;
     if (now - badSince > 4000 && pc) setStatus('Restoring the picture…');
-    if (now - badSince > 12000) { badSince = now; recoverMedia(); }
+    if (now - badSince > 12000) { badSince = now; if (++refreshes > 2) refresh(); else recoverMedia(); }
   }, 1000);
+
+  // Start completely fresh: new session, new connection, new picture.
+  function refresh() {
+    closedByUser = true;
+    try { net.close(1000); } catch {}
+    dropPeer();
+    setStatus('Refreshing…');
+    setTimeout(() => (app?.reload ? app.reload() : location.reload()), 150);
+  }
+  $('btnRefresh').onclick = refresh;
 
   // ---------- stats
   let lastBytes = 0, lastT = 0, lastLost = 0, lastGot = 0, lastRec = 0, lastDec = 0;
@@ -237,7 +256,7 @@
   });
   setInterval(() => { if (pendingMove) { sendMove(pendingMove); pendingMove = null; } }, 8);
   video.addEventListener('mousedown', (e) => { e.preventDefault(); video.focus(); pendingMove = null; send({ t: 'down', b: e.button, s: ++seq, ...norm(e.clientX, e.clientY) }); });
-  window.addEventListener('mouseup', (e) => { if (connected) { pendingMove = null; send({ t: 'up', b: e.button, s: ++seq, ...norm(e.clientX, e.clientY) }); } });
+  window.addEventListener('mouseup', (e) => { if (canInput()) { pendingMove = null; send({ t: 'up', b: e.button, s: ++seq, ...norm(e.clientX, e.clientY) }); } });
   video.addEventListener('contextmenu', (e) => e.preventDefault());
   video.addEventListener('auxclick', (e) => e.preventDefault());
   let wheelAcc = { x: 0, y: 0 };
@@ -283,13 +302,13 @@
   // ---------- keyboard
   const typingInUi = () => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName) && document.activeElement !== $('mobileKb');
   window.addEventListener('keydown', (e) => {
-    if (!connected || typingInUi() || document.activeElement === $('mobileKb')) return;
+    if (!canInput() || typingInUi() || document.activeElement === $('mobileKb')) return;
     e.preventDefault();
     held.add(e.code);
     send({ t: 'kd', code: e.code });
   });
   window.addEventListener('keyup', (e) => {
-    if (!connected || typingInUi() || document.activeElement === $('mobileKb')) return;
+    if (!canInput() || typingInUi() || document.activeElement === $('mobileKb')) return;
     e.preventDefault();
     held.delete(e.code);
     send({ t: 'ku', code: e.code });

@@ -151,6 +151,14 @@ async function build(peer) {
       move = m;
     } catch { /* ignore */ }
   };
+  // Clicks and keys also travel over the media connection, so they keep working
+  // while the control socket is stuck or reconnecting.
+  const INPUT = new Set(['down', 'up', 'wheel', 'kd', 'ku', 'combo', 'type']);
+  const ic = pc.createDataChannel('input', { ordered: true });
+  ic.onmessage = (e) => {
+    if (typeof e.data !== 'string' || e.data.length > 40000) return;
+    try { const m = JSON.parse(e.data); if (m && INPUT.has(m.t)) bridge.input(peer.id, m); } catch { /* ignore */ }
+  };
   pc.onicecandidate = (e) => { if (e.candidate) bridge.signal(peer.id, { t: 'ice', e: epoch, c: e.candidate.toJSON() }); };
   pc.onconnectionstatechange = () => onState(peer, pc);
   await offer(peer, pc, true);

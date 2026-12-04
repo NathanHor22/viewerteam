@@ -132,6 +132,21 @@ app.whenReady().then(async () => {
     let worst = 0, all = true;
     for (let i = 0; i < 10; i++) { only().ws.terminate(); await wait(100); const r = await recovers(10000); all = all && !!r; worst = Math.max(worst, r); }
     check('10 cuts in a row', all && host.viewers.size === 1, `worst ${worst} ms`);
+    { // keys still reach the PC while the control socket is frozen
+      only().ws._socket.pause();
+      const e0 = host.input.events;
+      await win('/viewer/viewer.html').webContents.executeJavaScript("for (const t of ['keydown','keyup']) window.dispatchEvent(new KeyboardEvent(t, { code: 'KeyA', bubbles: true })); 1");
+      await wait(400);
+      check('keys arrive while the control link is frozen', host.input.events >= e0 + 2, `(${host.input.events - e0} events)`);
+      only().ws._socket.resume();
+    }
+    { // Refresh starts a brand-new session
+      const before = [...host.viewers.keys()][0];
+      await win('/viewer/viewer.html').webContents.executeJavaScript("document.getElementById('btnRefresh').click(); 1");
+      await wait(1500);
+      const ms = await recovers(20000);
+      check('refresh starts over', !!ms && host.viewers.size === 1 && [...host.viewers.keys()][0] !== before, `back in ${ms} ms`);
+    }
     only().ws._socket.pause(); // frozen: no data, no close, as when Wi-Fi silently dies
     await wait(3000);
     ms = await recovers(40000);
