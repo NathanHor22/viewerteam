@@ -134,8 +134,23 @@ function renderSettings() {
   $('foot').textContent = `viewerteam ${S.version}`;
 }
 
+function renderUpdate() {
+  const u = S.update || {};
+  const bar = $('updateBar');
+  const show = ['available', 'downloading', 'installing'].includes(u.status) || (u.status === 'error' && u.error);
+  bar.classList.toggle('hidden', !show);
+  bar.classList.toggle('err', u.status === 'error');
+  $('updateTitle').textContent = u.status === 'error' ? 'Update didn’t work' : `viewerteam ${u.version || ''} is available`;
+  $('updateText').textContent = u.status === 'downloading' ? `Downloading… ${Math.round((u.progress || 0) * 100)}%`
+    : u.status === 'installing' ? 'Installing. viewerteam will restart by itself in a moment.'
+    : u.status === 'error' ? (u.error || '') : `You have ${S.version}. Updating restarts viewerteam; it comes back in the tray.`;
+  $('updateBtn').classList.toggle('hidden', !['available', 'error'].includes(u.status));
+  $('updateBtn').textContent = u.status === 'error' ? 'Try again' : 'Update now';
+}
+
 function render(state) {
   S = state;
+  renderUpdate();
   renderHost();
   renderDevices();
   renderSetup();
@@ -160,6 +175,12 @@ document.addEventListener('click', async (e) => {
   }
 });
 $('refresh').onclick = async () => { toast('Refreshing…'); await window.ld.refresh(); };
+$('updateBtn').onclick = async () => { $('updateBtn').disabled = true; const r = await window.ld.installUpdate(); $('updateBtn').disabled = false; if (r && r.ok === false && r.error !== 'later') toast(r.error); };
+$('checkUpdate').onclick = async () => {
+  toast('Checking for updates…');
+  const u = await window.ld.checkUpdate();
+  toast(u.status === 'available' ? `Version ${u.version} is available` : u.status === 'current' ? 'You have the latest version' : `Couldn’t check: ${u.error || 'no connection'}`);
+};
 $('pwShow').onclick = () => { showPw = !showPw; renderHost(); };
 $('pwCopy').onclick = () => { window.ld.copy(S.settings.password); toast('Password copied'); };
 $('pwNew').onclick = async () => { await window.ld.newPassword(); showPw = !S.settings.streamMode; toast('New password set'); };

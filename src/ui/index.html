@@ -9,6 +9,10 @@
 </header>
 
 <main>
+  <section class="update card hidden" id="updateBar">
+    <div><div class="t" id="updateTitle"></div><div class="d muted" id="updateText"></div></div>
+    <button class="primary" id="updateBtn">Update now</button>
+  </section>
   <section class="this-pc card">
     <div class="row between">
       <div>
@@ -91,7 +95,7 @@
         <input type="number" id="port" min="1024" max="65535">
       </div>
     </div>
-    <div class="foot muted" id="foot"></div>
+    <div class="foot muted"><span id="foot"></span> · <button class="ghost sm" id="checkUpdate">Check for updates</button></div>
   </section>
 </main>
 <div id="toast"></div>

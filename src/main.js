@@ -14,6 +14,7 @@ const { HostServer } = require('./host/server');
 const { ViewerClient } = require('./viewer-client');
 const boost = require('./host/boost');
 const log = require('./log');
+const updater = require('./update');
 
 // Real interface IPs in WebRTC candidates, so peers can reach each other over
 // Tailscale. src/ice.js strips every address except the session's own.
@@ -46,7 +47,10 @@ const IDLE_MS = (DEV && Number(process.env.LOCALDESK_IDLE_MS)) || 30000;
 const KEEP_WARM = DEV && !!process.env.LOCALDESK_KEEP_WARM;
 
 // Formerly LocalDesk: keep its data folder so settings and passwords survive the rename.
-if (!DEV) app.setPath('userData', path.join(app.getPath('appData'), 'LocalDesk'));
+// A separate data folder (--user-data-dir) runs a second, independent copy, as the update test does.
+const dataDir = (process.argv.find((a) => a.startsWith('--user-data-dir=')) || '').slice(16).replace(/^"|"$/g, '');
+if (dataDir) app.setPath('userData', path.resolve(dataDir));
+else if (!DEV) app.setPath('userData', path.join(app.getPath('appData'), 'LocalDesk'));
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 const ASSETS = path.join(__dirname, '..', 'build');
@@ -236,6 +240,7 @@ function updateTray() {
     : `viewerteam: ${state.hostStatus === 'listening' ? 'ready' : state.hostStatus}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open viewerteam', click: showMain },
+    ...(updater.state.status === 'available' ? [{ label: `Update to ${updater.state.version}…`, click: () => updater.install() }] : []),
     { type: 'separator' },
     ...state.peers.filter((p) => p.localdesk).map((p) => ({ label: `Connect to ${p.name}`, click: () => openViewer(p.ip, p.name) })),
     { type: 'separator' },
@@ -354,6 +359,7 @@ function publicState() {
   return {
     version: app.getVersion(),
     platform: process.platform,
+    update: { ...updater.state },
     elevated: require('./host/admin').isElevated(),
     machine: os.hostname(),
     settings: { ...s, peerPasswords: undefined },
@@ -423,6 +429,8 @@ function wireIpc() {
   ui('ui:disconnect', (id) => (id ? host.disconnect(id) : host.disconnectAll()));
   ui('ui:refresh', () => refreshAll());
   ui('ui:sources', () => listSources());
+  ui('ui:update-check', () => updater.check({ quiet: false }));
+  ui('ui:update-install', () => updater.install());
   ui('ui:copy', (text) => clipboard.writeText(String(text)));
   ui('ui:open', (url) => { if (/^https:\/\/tailscale\.com\//.test(url)) shell.openExternal(url); });
   ui('ui:new-password', () => {
@@ -497,6 +505,7 @@ app.whenReady().then(async () => {
   }
 
   await refreshAll();
+  updater.start({ changed: pushState, viewers: () => host.list().length });
   setInterval(() => reconcileHost(true), 5000);   // picks up Tailscale coming online after boot
   setInterval(() => { if (mainWin && mainWin.isVisible()) refreshPeers().catch(() => {}); }, 10000);
   powerMonitor.on('resume', () => { reconcileHost(); displayChanged(); });

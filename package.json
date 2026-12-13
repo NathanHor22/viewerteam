@@ -1,13 +1,13 @@
 {
   "name": "viewerteam",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Remote desktop for your own PCs over Tailscale",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis --x64",
     "selftest": "LOCALDESK_SELFTEST=1 electron .",
-    "test": "node --test test/unit.test.js"
+    "test": "node --test test/unit.test.js test/update.test.js"
   },
   "author": "Nathan Hor",
   "license": "UNLICENSED",
@@ -28,6 +28,7 @@
     },
     "files": [
       "src/**/*",
+      "!src/**/*.md",
       "build/*.png",
       "package.json",
       "!src/**/*.map",
