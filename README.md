@@ -6,7 +6,8 @@ Install it on both PCs and either one can control the other.
 - **Streaming:** WebRTC with H.264 (hardware encoding where Windows offers it), up to 240 fps. Matches the lower refresh rate of the two screens and eases off when the link or PC can't keep up
 - **Input:** mouse, scroll, full keyboard by scan code (Shift, Ctrl and Alt combos behave like a real keyboard), Task Manager and Win key buttons
 - **Clipboard:** syncs automatically both ways when you switch in and out of the viewer window
-- **Audio:** optional system sound streaming
+- **Share anything:** a whole screen, one window (for example scrcpy showing an Android phone), or a camera or USB capture device such as an ESP32 board that shows up as a webcam. Switch from the dashboard or from the viewer's ⋯ menu
+- **Sound:** this PC's sound or any sound input (USB audio device, microphone), in stereo with no echo cancelling or volume levelling
 - **Security:** listens only on your Tailscale IP, and media uses only that address. Devices on your Tailscale account get in without a password; anything else needs one. Other websites can't reach it, wrong passwords lock out, and saved passwords are encrypted
 - **Recovery:** short drops resume the same session (held for 45 s); a jammed encoder, hung graphics process or crashed capture process restarts itself; weak PCs get a lower frame rate, then a smaller picture. Drops are noted in `%APPDATA%/LocalDesk/connection.log` (no names, addresses or content)
 - **Lives in the tray:** starts with Windows, shows a red dot and a notification when someone's connected, one click to disconnect them
@@ -27,7 +28,7 @@ From a phone or any other browser on your tailnet, open `http://<pc-name>:8765` 
 
 ## Viewer tips
 
-- Move the mouse to the top of the window to show the toolbar.
+- The bar sits below the picture, so the whole remote screen stays clickable. It has the Windows key and a ⋯ menu with what to show, sound, quality, Refresh, fullscreen and disconnect.
 - **⟳ Refresh** starts the connection over from scratch. It also happens by itself if the picture doesn't come back, and when you click **Connect** again on a session that isn't working.
 - **Quality:** *Smoothest* for up to 240 Hz, *Sharp text* for coding (60 fps, full resolution), *Balanced* for general use (up to 120 fps), *Low bandwidth* for mobile data.
 - Windows keeps some shortcuts for itself, such as Alt+Tab, Win+key and Ctrl+Alt+Del. Use the toolbar buttons or go fullscreen.

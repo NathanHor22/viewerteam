@@ -119,16 +119,18 @@ function renderSetup() {
 function renderSettings() {
   const s = S.settings;
   $('quality').value = s.quality;
-  $('audio').checked = s.audio;
   $('trustTailnet').checked = s.trustTailnet;
   $('lanAccess').checked = s.lanAccess;
   $('clipboardSync').checked = s.clipboardSync;
   $('streamMode').checked = s.streamMode;
   if (document.activeElement !== $('port')) $('port').value = s.port;
-  const disp = $('display');
-  const opts = S.displays.map((d) => `<option value="${esc(d.id)}">${esc(d.label)} · ${esc(d.size)}</option>`).join('');
-  if (disp.dataset.opts !== opts) { disp.innerHTML = opts; disp.dataset.opts = opts; }
-  disp.value = s.displayId && S.displays.some((d) => d.id === s.displayId) ? s.displayId : S.displays.find((d) => d.label.includes('primary'))?.id;
+  const pick = (sel, list, cur) => {
+    const opts = list.map((o) => `<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('');
+    if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
+    if (document.activeElement !== sel) sel.value = cur;
+  };
+  pick($('source'), S.sources || [], s.source || `screen:${S.displays.find((d) => d.label.includes('primary'))?.id}`);
+  pick($('sound'), S.sounds || [], s.sound);
   $('foot').textContent = `viewerteam ${S.version}`;
 }
 
@@ -163,8 +165,9 @@ $('pwCopy').onclick = () => { window.ld.copy(S.settings.password); toast('Passwo
 $('pwNew').onclick = async () => { await window.ld.newPassword(); showPw = !S.settings.streamMode; toast('New password set'); };
 $('hosting').onchange = (e) => window.ld.set('hosting', e.target.checked);
 $('quality').onchange = (e) => window.ld.set('quality', e.target.value);
-$('display').onchange = (e) => window.ld.set('displayId', e.target.value);
-$('audio').onchange = (e) => window.ld.set('audio', e.target.checked);
+$('source').onchange = (e) => window.ld.set('source', e.target.value);
+$('source').onfocus = () => window.ld.sources();
+$('sound').onchange = (e) => window.ld.set('sound', e.target.value);
 $('trustTailnet').onchange = (e) => window.ld.set('trustTailnet', e.target.checked);
 $('lanAccess').onchange = (e) => window.ld.set('lanAccess', e.target.checked);
 $('clipboardSync').onchange = (e) => window.ld.set('clipboardSync', e.target.checked);

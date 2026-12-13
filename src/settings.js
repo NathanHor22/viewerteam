@@ -10,7 +10,8 @@ const DEFAULTS = {
   port: 8765,
   quality: 'balanced',      // smooth | balanced | sharp | low
   displayId: null,          // null = primary display
-  audio: false,             // stream system audio
+  source: '',               // what to share: '' / screen:<id> / window:<id> / camera:<name>
+  sound: 'system',          // off | system | mic:<name>
   trustTailnet: true,       // your own Tailscale devices connect without a password
   lanAccess: false,         // also listen on the local network, not only Tailscale
   clipboardSync: true,      // let viewers read and write this PC's clipboard
@@ -24,6 +25,8 @@ const VALID = {
   port: (v) => Number.isInteger(v) && v >= 1024 && v <= 65535,
   quality: (v) => ['smooth', 'balanced', 'sharp', 'low'].includes(v),
   displayId: (v) => v === null || typeof v === 'string',
+  source: (v) => typeof v === 'string' && v.length <= 300,
+  sound: (v) => typeof v === 'string' && v.length <= 300,
   password: (v) => typeof v === 'string' && v.length >= 8,
   peerPasswords: (v) => !!v && typeof v === 'object',
 };
@@ -43,6 +46,7 @@ function load() {
     try { Object.assign(raw, JSON.parse(safeStorage.decryptString(Buffer.from(raw.secrets, 'base64')))); } catch { /* other account: new password */ }
   }
   data = { ...DEFAULTS };
+  if (raw.audio === false && !('sound' in raw)) raw.sound = 'off'; // older versions: a sound switch
   for (const k of Object.keys(DEFAULTS)) if (k in raw && valid(k, raw[k])) data[k] = raw[k];
   if (!data.password) data.password = newPassword();
   save(); // also encrypts passwords saved by older versions

@@ -267,6 +267,12 @@ class HostServer extends EventEmitter {
       case 'fb':
         this.emit('signal', { id, msg: m });
         break;
+      case 'sources-get':
+        this.emit('sources-get', id);
+        break;
+      case 'source-set':
+        this.emit('source-set', id, m);
+        break;
       case 'clip-set':
         if (this.settings().clipboardSync && typeof m.text === 'string' && m.text.length <= MAX_CLIP) clipboard.writeText(m.text);
         break;

@@ -11,6 +11,7 @@ process.env.LOCALDESK_BIND = '127.0.0.1'; process.env.LOCALDESK_DRY_INPUT = '1';
 process.argv.push('--hidden');
 app.commandLine.appendSwitch('allow-loopback-in-peer-connection');
 app.commandLine.appendSwitch('log-net-log', NETLOG);
+app.commandLine.appendSwitch('use-fake-device-for-media-stream'); // fake camera + microphone, never the real ones
 clipboard.readText = () => 'test-clip'; clipboard.writeText = () => {}; // never touch the real clipboard
 
 const tailscale = require('../src/tailscale');
@@ -52,6 +53,45 @@ async function recovers(limit) {
     } catch { /* reloading */ }
   }
   return 0;
+}
+
+async function sourcesTest() {
+  const ui = win('/ui/index.html').webContents, vw = () => win('/viewer/viewer.html').webContents;
+  const tracks = () => vw().executeJavaScript("(()=>{const s=document.getElementById('v').srcObject;return s?{a:s.getAudioTracks().length,v:s.getVideoTracks().length,w:document.getElementById('v').videoWidth}:null})()");
+  const inner = await vw().executeJavaScript("(()=>{const r=document.getElementById('v').getBoundingClientRect(),b=document.getElementById('bar').getBoundingClientRect();return {vb:r.bottom,bt:b.top,task:!!document.getElementById('btnTask'),win:!!document.getElementById('btnWin')}})()");
+  check('bar sits below the picture, only the Windows key on it', inner.vb <= inner.bt + 0.5 && !inner.task && inner.win, JSON.stringify(inner));
+  let st = null;
+  for (let i = 0; i < 20 && !(st && st.settings && (st.sounds || []).length > 2); i++) { await wait(500); st = await ui.executeJavaScript('ld.state()'); }
+  const cam = (st.sources || []).find((x) => x.id.startsWith('camera:')), mic = (st.sounds || []).find((x) => x.id.startsWith('mic:'));
+  check('cameras and sound inputs are listed', !!cam && !!mic, `${cam && cam.label} | ${mic && mic.label}`);
+  if (!cam || !mic) return;
+  await ui.executeJavaScript(`ld.set('source', ${JSON.stringify(cam.id)})`);
+  await ui.executeJavaScript(`ld.set('sound', ${JSON.stringify(mic.id)})`);
+  await wait(2500);
+  let t, ms = 0;
+  for (let i = 0; i < 30 && !(ms && t && t.a === 1 && t.w > 0 && host.input.off); i++) { ms = await recovers(3000); t = await tracks(); }
+  check('camera + sound input streams', !!ms && t && t.a === 1 && t.v === 1 && host.input.off, JSON.stringify(t));
+  const dw = new BrowserWindow({ width: 500, height: 300, title: 'Demo board', show: true, webPreferences: { backgroundThrottling: false } });
+  await dw.loadURL('data:text/html,<title>Demo board</title><body style="background:#0a6">demo');
+  await wait(800);
+  await ui.executeJavaScript('ld.sources()');
+  st = await ui.executeJavaScript('ld.state()');
+  const w = (st.sources || []).find((x) => /Demo board/.test(x.label));
+  check('open windows are listed', !!w, w && w.label);
+  if (w) {
+    await ui.executeJavaScript(`ld.set('source', ${JSON.stringify(w.id)})`);
+    await ui.executeJavaScript("ld.set('sound', 'off')");
+    await wait(2500);
+    for (let i = 0; i < 40 && host.input.window !== Number(w.id.split(':')[1]); i++) await wait(250);
+    await wait(1000);
+    let r = 0, t2;
+    for (let i = 0; i < 30 && !(r && t2 && t2.a === 0 && t2.w > 0 && t2.w < 1000); i++) { r = await recovers(3000); t2 = await tracks(); }
+    check('one window, no sound', !!r && t2 && t2.a === 0 && t2.w > 0 && t2.w < 1000, JSON.stringify(t2));
+    check('input aimed at that window', host.input.window === Number(w.id.split(':')[1]));
+  }
+  dw.destroy();
+  await ui.executeJavaScript("ld.set('source', '')"); await ui.executeJavaScript("ld.set('sound', 'system')");
+  await wait(2500); await recovers(20000);
 }
 
 app.whenReady().then(async () => {
@@ -118,6 +158,8 @@ app.whenReady().then(async () => {
     const cands = seenSignals.join('\n').match(/candidate:[^"\\]*/g) || [];
     check('only the session address is advertised', cands.length > 0 && cands.every((c) => c.split(' ')[4] === '127.0.0.1'), `(${cands.length} candidates)`);
 
+    console.log('--- sources and sound');
+    await sourcesTest();
     console.log('--- recovery');
     check('picture is live after heavy load', !!(await recovers(45000)));
     await wait(500);

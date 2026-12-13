@@ -32,13 +32,28 @@ async function getStream() {
     const p = (async () => {
       const cfg = await bridge.config();
       captureFps = targetFps(cfg.hz);
-      const s = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: captureFps, max: captureFps }, cursor: 'always' },
-        audio: !!cfg.audio,
-      });
+      let s;
+      if (cfg.camera) {
+        // A camera or USB capture device (an ESP32 that shows up as a webcam, a capture card…).
+        s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: await deviceId('videoinput', cfg.camera) }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } } });
+        captureFps = Math.round(s.getVideoTracks()[0].getSettings().frameRate || 30);
+      } else {
+        s = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: captureFps, max: captureFps }, cursor: 'always' },
+          audio: cfg.sound === 'system',
+        });
+      }
+      if (cfg.mic) {
+        try {
+          // Sound from an input device, untouched: no echo cancelling, noise removal or volume levelling.
+          const a = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: await deviceId('audioinput', cfg.mic) }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 } });
+          for (const t of a.getAudioTracks()) s.addTrack(t);
+        } catch (e) { for (const id of peers.keys()) bridge.signal(id, { t: 'notice', text: `Sound input “${cfg.mic}” isn’t available.` }); console.warn('mic', e); }
+      }
+      for (const t of s.getAudioTracks()) t.contentHint = 'music';
       if (gen !== wantSource) { s.getTracks().forEach((t) => t.stop()); throw new Error('source changed'); }
       stream = s;
-      s.getVideoTracks()[0].addEventListener('ended', () => { if (stream === s) restartSource().catch(() => {}); });
+      for (const t of s.getTracks()) t.addEventListener('ended', () => { if (stream === s) restartSource().catch(() => {}); });
       return s;
     })();
     streamPromise = p.finally(() => { streamPromise = null; });
@@ -47,12 +62,30 @@ async function getStream() {
 }
 
 // Keeps trying (lock screen, display being re-plugged) while anyone is waiting.
+// Device ids differ between apps, so devices are chosen by name.
+async function deviceId(kind, name) {
+  const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === kind);
+  const d = all.find((x) => x.label === name) || all.find((x) => x.label.startsWith(name));
+  if (!d) throw new Error(`“${name}” is not connected`);
+  return d.deviceId;
+}
+
+async function reportDevices() {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const names = (kind) => [...new Set(all.filter((d) => d.kind === kind && d.label && d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => d.label))];
+    bridge.devices({ cameras: names('videoinput'), mics: names('audioinput') });
+  } catch (e) { console.warn('devices', e); }
+}
+navigator.mediaDevices.addEventListener('devicechange', reportDevices);
+reportDevices();
+
 async function getStreamRetry() {
   for (let n = 0; ; n++) {
     try { return await getStream(); } catch (e) {
       console.warn('capture', e);
       if (peers.size === 0) return null;
-      if (n === 1) for (const id of peers.keys()) bridge.signal(id, { t: 'notice', text: 'Waiting for the remote screen…' });
+      if (n === 1) for (const id of peers.keys()) bridge.signal(id, { t: 'notice', text: /not connected/.test(e.message) ? `Waiting: ${e.message}` : 'Waiting for the remote screen…' });
       await sleep(Math.min(3000, 250 * (n + 1)));
     }
   }
@@ -81,6 +114,14 @@ function preferCodec(transceiver, noHw) {
 // Start the bandwidth estimate high instead of ramping up from ~300 kbps. No
 // minimum: forcing one on a bad link is what turns slowness into a drop.
 function boostBitrate(sdp) {
+  const opus = (sdp.match(/a=rtpmap:(\d+) opus\/48000/i) || [])[1];
+  if (opus) {
+    sdp = sdp.replace(new RegExp(`^(a=fmtp:${opus} [^\r\n]*)`, 'm'), (line) => {
+      const set = { stereo: 1, 'sprop-stereo': 1, maxaveragebitrate: 256000, usedtx: 0, useinbandfec: 1 };
+      for (const k of Object.keys(set)) line = line.replace(new RegExp(`;?${k}=[^;]*`), '');
+      return line + Object.entries(set).map(([k, v]) => `;${k}=${v}`).join('');
+    });
+  }
   return sdp.split(/(?=^m=)/m).map((section) => (!section.startsWith('m=video') ? section
     : section.replace(/^(a=fmtp:\d+ [^\r\n]*)/gm, (line) => (/x-google-start-bitrate|apt=/.test(line) ? line : `${line};x-google-start-bitrate=6000`)))).join('');
 }
@@ -393,5 +434,6 @@ setInterval(async () => {
 bridge.on('join', join);
 bridge.on('leave', leave);
 bridge.on('signal', (d) => onSignal(d).catch((e) => console.warn('signal', e)));
+bridge.on('notice', (text) => { for (const id of peers.keys()) bridge.signal(id, { t: 'notice', text: String(text) }); });
 bridge.on('restart-source', () => restartSource().catch((e) => console.warn('restart', e)));
 bridge.ready();

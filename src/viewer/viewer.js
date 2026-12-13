@@ -154,6 +154,9 @@
       if (pc && pc.remoteDescription) pc.addIceCandidate(m.c).catch(() => {}); else pendingIce.push(m.c);
     } else if (m.t === 'restart') {
       net.close(); onClose(1006);
+    } else if (m.t === 'sources') {
+      if (Array.isArray(m.sources)) fill($('source'), m.sources, m.source);
+      if (Array.isArray(m.sounds)) fill($('sound'), m.sounds, m.sound);
     } else if (m.t === 'notice') {
       if (m.admin) longToast(String(m.text));
       else if (!mediaUp()) setStatus(String(m.text)); else toast(String(m.text));
@@ -249,7 +252,6 @@
   }
   let lastMove = 0, pendingMove = null;
   video.addEventListener('mousemove', (e) => {
-    bar.classList.toggle('tuck', e.clientY > 70 && connected);
     pendingMove = norm(e.clientX, e.clientY);
     const now = performance.now();
     if (now - lastMove >= 8) { lastMove = now; sendMove(pendingMove); pendingMove = null; }
@@ -300,7 +302,7 @@
   }, { passive: false });
 
   // ---------- keyboard
-  const typingInUi = () => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName) && document.activeElement !== $('mobileKb');
+  const typingInUi = () => (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName) && document.activeElement !== $('mobileKb')) || !menu.classList.contains('hidden');
   window.addEventListener('keydown', (e) => {
     if (!canInput() || typingInUi() || document.activeElement === $('mobileKb')) return;
     e.preventDefault();
@@ -347,9 +349,22 @@
 
   // ---------- toolbar
   $('quality').onchange = (e) => { quality = e.target.value; localStorage.setItem('ld-quality', quality); send({ t: 'quality', quality }); toast(`Quality: ${e.target.selectedOptions[0].text}`); video.focus(); };
-  $('btnTask').onclick = () => { send({ t: 'combo', codes: ['ControlLeft', 'ShiftLeft', 'Escape'] }); video.focus(); };
   $('btnWin').onclick = () => { send({ t: 'combo', codes: ['MetaLeft'] }); video.focus(); };
-  $('btnAudio').onclick = () => { video.muted = !video.muted; $('btnAudio').textContent = video.muted ? '🔇' : '🔊'; video.focus(); };
+  const showMute = () => { $('btnAudio').textContent = video.muted ? '🔇 Sound off' : '🔊 Sound on'; };
+  $('btnAudio').onclick = () => { video.muted = !video.muted; showMute(); };
+  // Sound plays straight away in the app; a browser needs one tap first.
+  if (app) video.muted = false;
+  else for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => { if (video.muted && !video.dataset.userMuted) { video.muted = false; showMute(); } }, { once: true, capture: true });
+  $('btnAudio').addEventListener('click', () => { video.dataset.userMuted = video.muted ? '1' : ''; });
+  showMute();
+
+  // More menu: what's shown, which sound, quality and the rest.
+  const menu = $('menu');
+  $('btnMenu').onclick = (e) => { e.stopPropagation(); menu.classList.toggle('hidden'); if (!menu.classList.contains('hidden')) send({ t: 'sources-get' }); };
+  document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target) && e.target !== $('btnMenu')) menu.classList.add('hidden'); });
+  const fill = (sel, list, cur) => { sel.innerHTML = ''; for (const o of list) sel.add(new Option(o.label, o.id)); sel.value = cur; };
+  $('source').onchange = (e) => { send({ t: 'source-set', source: e.target.value }); toast('Switching…'); };
+  $('sound').onchange = (e) => { send({ t: 'source-set', sound: e.target.value }); toast('Switching sound…'); };
   $('btnKb').onclick = () => $('mobileKb').focus();
   $('btnFs').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); video.focus(); };
   $('btnBye').onclick = () => { closedByUser = true; net.close(1000); dropPeer(); if (app) app.close(); else setStatus('Disconnected.'); };

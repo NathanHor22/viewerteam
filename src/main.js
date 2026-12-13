@@ -62,7 +62,26 @@ const state = {
   peers: [],                 // tailscale peers + whether viewerteam answers
   tailscale: null,
   setup: null,
+  devices: { cameras: [], mics: [] }, // reported by the capture window
+  sources: [],
 };
+
+// Everything that can be shared: screens, open windows, cameras and capture devices.
+async function listSources() {
+  const out = screen.getAllDisplays().map((d, i) => ({ id: `screen:${d.id}`, label: `Screen ${i + 1}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}` }));
+  try {
+    const wins = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
+    for (const w of wins) if (w.name && !/viewerteam/i.test(w.name)) out.push({ id: w.id, label: `Window: ${w.name.slice(0, 80)}` });
+  } catch { /* windows can't be listed right now */ }
+  for (const c of state.devices.cameras) out.push({ id: `camera:${c}`, label: `Camera/device: ${c}` });
+  state.sources = out.slice(0, 60);
+  return state.sources;
+}
+const soundList = () => [{ id: 'off', label: 'No sound' }, { id: 'system', label: 'This PC’s sound' }, ...state.devices.mics.map((m) => ({ id: `mic:${m}`, label: `Input: ${m}` }))];
+function chosenSource() {
+  const s = settings.get();
+  return s.source || `screen:${selectedDisplay().id}`;
+}
 
 // ---------------------------------------------------------------- windows
 
@@ -97,7 +116,8 @@ function showMain() {
 }
 
 function selectedDisplay() {
-  const id = settings.get().displayId;
+  const src = settings.get().source;
+  const id = src.startsWith('screen:') ? src.slice(7) : settings.get().displayId;
   return screen.getAllDisplays().find((d) => String(d.id) === String(id)) || screen.getPrimaryDisplay();
 }
 
@@ -118,15 +138,26 @@ function wantCapture() {
 
 function createCaptureWindow() {
   const ses = session.fromPartition('localdesk-capture');
+  // Device names are needed to find the chosen camera or microphone.
+  ses.setPermissionCheckHandler((wc, perm) => perm === 'media' && !!captureWin && !captureWin.isDestroyed() && wc === captureWin.webContents);
   // Only this hidden window may capture, and it always gets the chosen screen.
   ses.setDisplayMediaRequestHandler(async (_req, callback) => {
     try {
       const display = selectedDisplay();
-      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
-      const source = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
+      const want = settings.get().source;
+      let source = null;
+      if (want.startsWith('window:')) {
+        source = (await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } })).find((s) => s.id.split(':')[1] === want.split(':')[1]); // the trailing number changes between listings
+        if (source) host.input.setWindow(Number(want.split(':')[1]));
+        else toCapture('notice', 'The shared window was closed, showing the screen instead.');
+      }
+      if (!source) {
+        const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+        source = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
+        if (source) host.input.setDisplay(display);
+      }
       if (!source) { callback(null); return; }
-      host.input.setDisplay(display);
-      const audio = settings.get().audio && process.platform === 'win32' ? 'loopback' : undefined;
+      const audio = settings.get().sound === 'system' && process.platform === 'win32' ? 'loopback' : undefined;
       callback(audio ? { video: source, audio } : { video: source });
     } catch (e) { console.warn('no screen source', e); try { callback(null); } catch { /* already answered */ } }
   });
@@ -273,7 +304,7 @@ function keepAwake() {
 let displayTimer = null;
 function displayChanged() {
   clearTimeout(displayTimer);
-  displayTimer = setTimeout(() => { host.input.setDisplay(selectedDisplay()); toCapture('restart-source'); pushState(); }, 700);
+  displayTimer = setTimeout(() => { if (!settings.get().source.startsWith('window:')) host.input.setDisplay(selectedDisplay()); toCapture('restart-source'); pushState(); }, 700);
 }
 
 function probe(ip, port) {
@@ -309,6 +340,7 @@ async function refreshPeers() {
 }
 
 async function refreshAll() {
+  await listSources();
   state.setup = await setup.check();
   await reconcileHost();
   await refreshPeers();
@@ -336,6 +368,8 @@ function publicState() {
     tailscale: ts ? { installed: ts.installed, running: ts.running, self: ts.self, state: ts.backendState } : null,
     peers: state.peers,
     setup: state.setup,
+    sources: state.sources,
+    sounds: soundList(),
     displays: screen.getAllDisplays().map((d, i) => ({
       id: String(d.id), label: `Display ${i + 1}${d.id === screen.getPrimaryDisplay().id ? ' (primary)' : ''}`,
       size: `${Math.round(d.size.width * d.scaleFactor)}×${Math.round(d.size.height * d.scaleFactor)}`,
@@ -357,7 +391,7 @@ async function setSetting(key, value) {
   if (key === 'hosting' || key === 'lanAccess' || key === 'port') await reconcileHost();
   if (key === 'hosting' && !value) host.disconnectAll();
   if (key === 'trustTailnet' && !value) host.disconnectBy('tailnet');
-  if (key === 'displayId' || key === 'audio') displayChanged();
+  if (key === 'displayId' || key === 'source' || key === 'sound') displayChanged();
   pushState();
 }
 
@@ -370,7 +404,13 @@ function wireIpc() {
   const capOn = from(() => captureWin, 'on'), capDo = from(() => captureWin, 'handle'), ui = from(() => mainWin, 'handle');
   const viewer = (e) => { const c = viewerConns.get(e.sender.id); return c && is(c.win, e) ? c : null; };
 
-  capDo('capture:config', () => ({ audio: settings.get().audio, hz: selectedDisplay().displayFrequency }));
+  capDo('capture:config', () => {
+    const { source, sound } = settings.get();
+    const camera = source.startsWith('camera:') ? source.slice(7) : null;
+    if (camera) host.input.setOff();
+    return { hz: selectedDisplay().displayFrequency, camera, sound, mic: sound.startsWith('mic:') ? sound.slice(4) : null };
+  });
+  capOn('capture:devices', (d) => { if (d && Array.isArray(d.cameras) && Array.isArray(d.mics)) { state.devices = { cameras: d.cameras.slice(0, 30).map(String), mics: d.mics.slice(0, 30).map(String) }; listSources().then(pushState); } });
   capOn('capture:signal', ({ id, msg }) => host.sendTo(id, msg));
   capOn('capture:input', ({ id, msg }) => host.applyInput(id, msg));
   capOn('capture:stats', (s) => { state.stats = s; if (mainWin && mainWin.isVisible()) pushState(); });
@@ -382,6 +422,7 @@ function wireIpc() {
   ui('ui:connect', (ip, name) => openViewer(String(ip), name));
   ui('ui:disconnect', (id) => (id ? host.disconnect(id) : host.disconnectAll()));
   ui('ui:refresh', () => refreshAll());
+  ui('ui:sources', () => listSources());
   ui('ui:copy', (text) => clipboard.writeText(String(text)));
   ui('ui:open', (url) => { if (/^https:\/\/tailscale\.com\//.test(url)) shell.openExternal(url); });
   ui('ui:new-password', () => {
@@ -433,6 +474,14 @@ app.whenReady().then(async () => {
   host.on('resume', (id) => log(`viewer ${id} resumed`));
   host.on('leave', (v) => { log(`viewer ${v.id} left`); toCapture('leave', v); state.stats = state.stats.filter((s) => s.id !== v.id); });
   host.on('signal', (d) => { toCapture('signal', d); });
+  // A viewer may pick what is shared and which sound goes with it.
+  host.on('sources-get', async (id) => { await listSources(); host.sendTo(id, { t: 'sources', sources: state.sources, sounds: soundList(), source: chosenSource(), sound: settings.get().sound }); });
+  host.on('source-set', async (id, m) => {
+    await listSources();
+    if (typeof m.source === 'string' && state.sources.some((x) => x.id === m.source)) await setSetting('source', m.source);
+    if (typeof m.sound === 'string' && soundList().some((x) => x.id === m.sound)) await setSetting('sound', m.sound);
+    for (const v of host.list()) host.sendTo(v.id, { t: 'sources', sources: state.sources, sounds: soundList(), source: chosenSource(), sound: settings.get().sound });
+  });
 
   wireIpc();
   tray = new Tray(trayIcon(false));

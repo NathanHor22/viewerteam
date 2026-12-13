@@ -26,22 +26,30 @@
     <span class="stat" id="stats"></span>
   </div>
   <div class="right">
-    <select id="quality" title="Stream quality">
+    <button id="btnWin" title="Windows key">⊞</button>
+    <button id="btnMenu" title="More">⋯</button>
+  </div>
+  <div id="menu" class="hidden">
+    <label>Show<select id="source"></select></label>
+    <label>Sound<select id="sound"></select></label>
+    <label>Quality<select id="quality">
       <option value="smooth">Smoothest (up to 240 Hz)</option>
       <option value="sharp">Sharp text</option>
       <option value="balanced">Balanced</option>
       <option value="low">Low bandwidth</option>
-    </select>
-    <button id="btnClipSend" title="Send your clipboard to the remote PC">Send clipboard</button>
-    <button id="btnClipGet" title="Copy the remote PC's clipboard to yours">Get clipboard</button>
-    <button id="btnType" title="Type text on the remote PC">Type text</button>
-    <button id="btnRefresh" title="Start the connection over">⟳ Refresh</button>
-    <button id="btnTask" title="Ctrl+Shift+Esc">Task Manager</button>
-    <button id="btnWin" title="Windows key">⊞</button>
-    <button id="btnAudio" title="Unmute remote audio">🔇</button>
-    <button id="btnKb" class="mobile" title="Keyboard">⌨</button>
-    <button id="btnFs" title="Fullscreen (F11)">⛶</button>
-    <button id="btnBye" class="danger" title="Disconnect">✕</button>
+    </select></label>
+    <div class="row">
+      <button id="btnAudio" title="Mute or unmute">🔊 Sound on</button>
+      <button id="btnRefresh" title="Start the connection over">⟳ Refresh</button>
+      <button id="btnFs" title="Fullscreen (F11)">⛶ Fullscreen</button>
+    </div>
+    <div class="row">
+      <button id="btnKb" class="mobile" title="Keyboard">⌨ Keyboard</button>
+      <button id="btnType" title="Type text on the remote PC">Type text</button>
+      <button id="btnClipSend" title="Send your clipboard to the remote PC">Send clipboard</button>
+      <button id="btnClipGet" title="Copy the remote PC's clipboard to yours">Get clipboard</button>
+    </div>
+    <button id="btnBye" class="danger" title="Disconnect">Disconnect</button>
   </div>
 </div>
 <input id="mobileKb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false">

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('ld', {
   connect: (ip, name) => ipcRenderer.invoke('ui:connect', ip, name),
   disconnect: (id) => ipcRenderer.invoke('ui:disconnect', id),
   refresh: () => ipcRenderer.invoke('ui:refresh'),
+  sources: () => ipcRenderer.invoke('ui:sources'),
   copy: (t) => ipcRenderer.invoke('ui:copy', t),
   open: (url) => ipcRenderer.invoke('ui:open', url),
   newPassword: () => ipcRenderer.invoke('ui:new-password'),

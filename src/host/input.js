@@ -30,6 +30,12 @@ if (isWin && !dry) {
     sendMouse: user32.func('SendInput', 'uint32_t', ['uint32_t', koffi.pointer(INPUT_M), 'int32_t']),
     sendKey: user32.func('SendInput', 'uint32_t', ['uint32_t', koffi.pointer(INPUT_K), 'int32_t']),
     SetCursorPos: user32.func('SetCursorPos', 'int32_t', ['int32_t', 'int32_t']),
+    IsWindow: user32.func('IsWindow', 'int32_t', ['uintptr_t']),
+    frame: (() => {
+      const RECT = koffi.struct('LD_RECT', { left: 'int32_t', top: 'int32_t', right: 'int32_t', bottom: 'int32_t' });
+      const dwm = koffi.load('dwmapi.dll').func('DwmGetWindowAttribute', 'int32_t', ['uintptr_t', 'uint32_t', koffi.out(koffi.pointer(RECT)), 'uint32_t']);
+      return (hwnd) => { const r = {}; return dwm(hwnd, 9, r, 16) === 0 ? r : null; }; // DWMWA_EXTENDED_FRAME_BOUNDS, physical pixels
+    })(),
   };
 }
 
@@ -103,10 +109,14 @@ class InputController {
   constructor() {
     this.held = new Map(); // viewerId -> { keys:Set, buttons:Set }
     this.display = null;
+    this.window = 0;     // when sharing one window: its handle
+    this.off = false;    // when sharing a camera: there's nothing to control
     this.events = 0;       // counted everywhere, handy for testing on non-Windows
   }
 
-  setDisplay(display) { this.display = display; }
+  setDisplay(display) { this.display = display; this.window = 0; this.off = false; }
+  setWindow(hwnd) { this.window = hwnd; this.off = false; }
+  setOff() { this.off = true; }
 
   state(id) {
     if (!this.held.has(id)) this.held.set(id, { keys: new Set(), buttons: new Set() });
@@ -115,6 +125,11 @@ class InputController {
 
   moveTo(x, y) {
     if (!num(x) || !num(y)) return;
+    if (this.window) {
+      const r = win && win.frame(this.window);
+      if (r) win.SetCursorPos(Math.round(r.left + Math.min(1, Math.max(0, x)) * (r.right - r.left - 1)), Math.round(r.top + Math.min(1, Math.max(0, y)) * (r.bottom - r.top - 1)));
+      return;
+    }
     const d = this.display || screen.getPrimaryDisplay();
     const b = d.bounds;
     const px = b.x + Math.min(1, Math.max(0, x)) * (b.width - 1);
@@ -126,7 +141,7 @@ class InputController {
   }
 
   handle(id, m) {
-    if (!TYPES.has(m.t)) return;
+    if (!TYPES.has(m.t) || this.off) return;
     this.events++;
     const st = this.state(id);
     switch (m.t) {
